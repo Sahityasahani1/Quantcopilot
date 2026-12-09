@@ -27,6 +27,8 @@ import { WatchlistAuditView } from "../components/trading/WatchlistAuditView";
 import { SebiSurveillanceView } from "../components/trading/SebiSurveillanceView";
 import { AlphaForecasterView } from "../components/trading/AlphaForecasterView";
 import { WorkstationSettingsView } from "../components/WorkstationSettingsView";
+import { OrdersBlotter } from "../components/trading/OrdersBlotter";
+import { CustomerLoginModal } from "../components/CustomerLoginModal";
 import { LiveTickPrice } from "../components/common/LiveTickPrice";
 import { EquityTerminalView } from "../components/trading/EquityTerminalView";
 
@@ -81,6 +83,14 @@ export default function Home() {
             setActiveTab("fno_terminal");
           }} 
         />
+      </div>
+    );
+  }
+
+  if (activeTab === "orders") {
+    return (
+      <div key="orders" className="w-full max-w-[1600px] mx-auto animate-fade-in-up">
+        <OrdersBlotter />
       </div>
     );
   }
@@ -386,6 +396,7 @@ export default function Home() {
 
       <AddPositionModal />
       <PortfolioImportModal />
+      <CustomerLoginModal />
     </div>
   );
 }

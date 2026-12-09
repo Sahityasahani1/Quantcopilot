@@ -1,0 +1,301 @@
+"""
+QuantCopilot AI - Purged Walk-Forward Cross-Validation & Quantitative Scoring (Phase 1: P1-04)
+
+Provides:
+  - PurgedWalkForwardSplitter enforcing strict train_end + purge_days <= test_start
+  - Vectorized Daily Cross-Sectional Spearman Rank IC, Daily/Monthly/Annualized ICIR
+  - Directional Accuracy, Pinball Loss, Winkler Interval Score, Empirical Coverage
+  - Probabilistic Sharpe Ratio (PSR) & Deflated Sharpe Ratio (DSR) correcting for non-normality & multi-testing
+"""
+
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+import math
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+
+class PurgedWalkForwardSplitter:
+    """
+    Expanding or sliding walk-forward splitter over chronological trading dates,
+    strictly purging `max_horizon` days prior to every validation fold so future target
+    windows never overlap with training targets, plus optional post-fold embargo.
+    """
+
+    def __init__(
+        self,
+        n_splits: int = 5,
+        max_horizon: int = 20,
+        embargo_days: int = 5,
+        min_train_days: int = 504,
+    ):
+        self.n_splits = max(2, int(n_splits))
+        self.max_horizon = max(1, int(max_horizon))
+        self.embargo_days = max(0, int(embargo_days))
+        self.min_train_days = max(60, int(min_train_days))
+
+    def split(self, dates: Sequence) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
+        """Yields (train_indices, val_indices) strictly purged by max_horizon + embargo."""
+        dt_arr = pd.to_datetime(pd.Series(dates)).to_numpy()
+        unique_dates = np.sort(np.unique(dt_arr))
+        total_days = len(unique_dates)
+        purge_gap = self.max_horizon + self.embargo_days
+
+        if total_days < self.min_train_days + purge_gap + 20:
+            eff_min_train = max(30, int(total_days * 0.45))
+        else:
+            eff_min_train = self.min_train_days
+
+        oos_days = total_days - eff_min_train - purge_gap
+        if oos_days < self.n_splits * 10:
+            eff_splits = max(2, min(self.n_splits, max(2, oos_days // 10)))
+        else:
+            eff_splits = self.n_splits
+
+        fold_len = max(5, oos_days // eff_splits)
+        oos_start_pos = eff_min_train + purge_gap
+
+        for fold_idx in range(eff_splits):
+            val_start_pos = oos_start_pos + fold_idx * fold_len
+            val_end_pos = total_days if fold_idx == eff_splits - 1 else (val_start_pos + fold_len)
+            if val_start_pos >= total_days:
+                break
+
+            train_end_pos = val_start_pos - purge_gap
+            if train_end_pos <= 0:
+                continue
+
+            train_cutoff = unique_dates[train_end_pos - 1]
+            val_start_dt = unique_dates[val_start_pos]
+            val_end_dt = unique_dates[val_end_pos - 1]
+
+            train_idx = np.where(dt_arr <= train_cutoff)[0]
+            val_idx = np.where((dt_arr >= val_start_dt) & (dt_arr <= val_end_dt))[0]
+            if len(train_idx) > 0 and len(val_idx) > 0:
+                yield train_idx, val_idx
+
+
+def spearman_rank_ic(
+    y_pred: np.ndarray,
+    y_true: np.ndarray,
+    dates: Optional[Sequence] = None,
+) -> Dict[str, float]:
+    """
+    Computes vectorized overall Spearman Rank IC and, when panel dates are provided,
+    cross-sectional daily Spearman Rank IC mean, std, daily ICIR, monthly ICIR, and annualized ICIR.
+    """
+    yp = np.asarray(y_pred, dtype=np.float64)
+    yt = np.asarray(y_true, dtype=np.float64)
+    mask = np.isfinite(yp) & np.isfinite(yt)
+    if mask.sum() < 5:
+        return {
+            "overall_ic": 0.0,
+            "daily_mean_ic": 0.0,
+            "daily_ic_std": 0.0,
+            "daily_icir": 0.0,
+            "monthly_icir": 0.0,
+            "annualized_icir": 0.0,
+            "icir": 0.0,
+        }
+
+    rho, _ = stats.spearmanr(yp[mask], yt[mask])
+    overall_ic = float(rho) if np.isfinite(rho) else 0.0
+
+    if dates is None:
+        return {
+            "overall_ic": round(overall_ic, 6),
+            "daily_mean_ic": round(overall_ic, 6),
+            "daily_ic_std": 0.0,
+            "daily_icir": 0.0,
+            "monthly_icir": 0.0,
+            "annualized_icir": 0.0,
+            "icir": 0.0,
+        }
+
+    df = pd.DataFrame({
+        "date": pd.Series(dates).iloc[mask].values,
+        "yp": yp[mask],
+        "yt": yt[mask],
+    })
+    g = df.groupby("date")
+    df = df[(g["yp"].transform("count") >= 4) & (g["yp"].transform("nunique") >= 2) & (g["yt"].transform("nunique") >= 2)].copy()
+    if df.empty:
+        return {
+            "overall_ic": round(overall_ic, 6),
+            "daily_mean_ic": 0.0,
+            "daily_ic_std": 0.0,
+            "daily_icir": 0.0,
+            "monthly_icir": 0.0,
+            "annualized_icir": 0.0,
+            "icir": 0.0,
+        }
+
+    df["rp"] = df.groupby("date")["yp"].rank(method="average")
+    df["rt"] = df.groupby("date")["yt"].rank(method="average")
+    rp_c = df["rp"] - df.groupby("date")["rp"].transform("mean")
+    rt_c = df["rt"] - df.groupby("date")["rt"].transform("mean")
+    cov = (rp_c * rt_c).groupby(df["date"]).sum()
+    denom = np.sqrt((rp_c ** 2).groupby(df["date"]).sum() * (rt_c ** 2).groupby(df["date"]).sum())
+    ics = (cov / denom.replace(0.0, np.nan)).dropna().sort_index()
+
+    if len(ics) < 3:
+        return {
+            "overall_ic": round(overall_ic, 6),
+            "daily_mean_ic": 0.0,
+            "daily_ic_std": 0.0,
+            "daily_icir": 0.0,
+            "monthly_icir": 0.0,
+            "annualized_icir": 0.0,
+            "icir": 0.0,
+        }
+
+    ic_arr = ics.to_numpy(dtype=np.float64)
+    mean_ic = float(np.mean(ic_arr))
+    std_ic = float(np.std(ic_arr, ddof=1))
+    daily_icir = float(mean_ic / std_ic) if std_ic > 1e-8 else 0.0
+    ann_icir = daily_icir * math.sqrt(252.0)
+
+    # Monthly (21 trading-day non-overlapping blocks) Information Ratio of IC
+    block_means = pd.Series(ic_arr).groupby(np.arange(len(ic_arr)) // 21).mean().to_numpy(dtype=np.float64)
+    if len(block_means) >= 3 and np.std(block_means, ddof=1) > 1e-8:
+        monthly_icir = float(np.mean(block_means) / np.std(block_means, ddof=1))
+    else:
+        monthly_icir = daily_icir * math.sqrt(21.0)
+
+    return {
+        "overall_ic": round(overall_ic, 6),
+        "daily_mean_ic": round(mean_ic, 6),
+        "daily_ic_std": round(std_ic, 6),
+        "daily_icir": round(daily_icir, 6),
+        "monthly_icir": round(monthly_icir, 6),
+        "annualized_icir": round(ann_icir, 4),
+        "icir": round(monthly_icir, 6),
+    }
+
+
+def directional_accuracy(y_pred: np.ndarray, y_true: np.ndarray) -> float:
+    yp = np.asarray(y_pred, dtype=np.float64)
+    yt = np.asarray(y_true, dtype=np.float64)
+    mask = np.isfinite(yp) & np.isfinite(yt) & (np.abs(yt) > 1e-12)
+    if mask.sum() == 0:
+        return 0.0
+    return float(np.mean(np.sign(yp[mask]) == np.sign(yt[mask])))
+
+
+def pinball_loss(y_true: np.ndarray, y_pred_q: np.ndarray, q: float) -> float:
+    yt = np.asarray(y_true, dtype=np.float64)
+    yq = np.asarray(y_pred_q, dtype=np.float64)
+    mask = np.isfinite(yt) & np.isfinite(yq)
+    if mask.sum() == 0:
+        return 0.0
+    err = yt[mask] - yq[mask]
+    return float(np.mean(np.maximum(q * err, (q - 1.0) * err)))
+
+
+def winkler_score(y_true: np.ndarray, lower: np.ndarray, upper: np.ndarray, alpha: float) -> float:
+    yt = np.asarray(y_true, dtype=np.float64)
+    lo = np.asarray(lower, dtype=np.float64)
+    hi = np.asarray(upper, dtype=np.float64)
+    mask = np.isfinite(yt) & np.isfinite(lo) & np.isfinite(hi)
+    if mask.sum() == 0:
+        return 0.0
+    yt_m, lo_m, hi_m = yt[mask], lo[mask], hi[mask]
+    width = hi_m - lo_m
+    penalty = np.where(yt_m < lo_m, (2.0 / alpha) * (lo_m - yt_m), 0.0) + np.where(
+        yt_m > hi_m, (2.0 / alpha) * (yt_m - hi_m), 0.0
+    )
+    return float(np.mean(width + penalty))
+
+
+def empirical_coverage(y_true: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> float:
+    yt = np.asarray(y_true, dtype=np.float64)
+    lo = np.asarray(lower, dtype=np.float64)
+    hi = np.asarray(upper, dtype=np.float64)
+    mask = np.isfinite(yt) & np.isfinite(lo) & np.isfinite(hi)
+    if mask.sum() == 0:
+        return 0.0
+    return float(np.mean((yt[mask] >= lo[mask]) & (yt[mask] <= hi[mask])))
+
+
+def probabilistic_sharpe_ratio(
+    returns: np.ndarray,
+    benchmark_sr: float = 0.0,
+    periods_per_year: int = 252,
+) -> float:
+    """
+    Computes Probabilistic Sharpe Ratio (PSR) per Bailey & Lopez de Prado (2012),
+    adjusting for skewness and excess kurtosis.
+    """
+    r = np.asarray(returns, dtype=np.float64)
+    r = r[np.isfinite(r)]
+    n = len(r)
+    if n < 5:
+        return 0.0
+    std = float(np.std(r, ddof=1))
+    if std <= 1e-12:
+        return 0.0
+
+    sr_daily = float(np.mean(r)) / std
+    sr_bench_daily = float(benchmark_sr) / math.sqrt(float(periods_per_year))
+    skew = float(stats.skew(r, bias=False)) if n > 2 else 0.0
+    kurt_excess = float(stats.kurtosis(r, fisher=True, bias=False)) if n > 3 else 0.0
+    kurt_pearson = kurt_excess + 3.0
+
+    denom_sq = 1.0 - skew * sr_daily + ((kurt_pearson - 1.0) / 4.0) * (sr_daily ** 2)
+    denom = math.sqrt(max(1e-9, denom_sq))
+    z = ((sr_daily - sr_bench_daily) * math.sqrt(n - 1)) / denom
+    return float(stats.norm.cdf(z))
+
+
+def deflated_sharpe_ratio(
+    returns: np.ndarray,
+    n_trials: int = 20,
+    variance_sr_trials: Optional[float] = None,
+    periods_per_year: int = 252,
+) -> Dict[str, float]:
+    """
+    Computes Deflated Sharpe Ratio (DSR) correcting Sharpe ratio for multiple testing bias
+    across `n_trials` hyperparameter/feature experiments.
+    """
+    r = np.asarray(returns, dtype=np.float64)
+    r = r[np.isfinite(r)]
+    n = len(r)
+    if n < 10:
+        return {"sharpe_annual": 0.0, "psr": 0.0, "dsr_prob": 0.0, "dsr_z": 0.0}
+
+    std = float(np.std(r, ddof=1))
+    if std <= 1e-12:
+        return {"sharpe_annual": 0.0, "psr": 0.0, "dsr_prob": 0.0, "dsr_z": 0.0}
+
+    sr_daily = float(np.mean(r)) / std
+    sr_annual = sr_daily * math.sqrt(float(periods_per_year))
+
+    m = max(1, int(n_trials))
+    if variance_sr_trials is None:
+        variance_sr_daily = 0.04 / float(periods_per_year)
+    else:
+        variance_sr_daily = max(1e-9, float(variance_sr_trials))
+
+    euler_gamma = 0.5772156649
+    if m == 1:
+        sr_star_daily = 0.0
+    else:
+        z1 = stats.norm.ppf(1.0 - 1.0 / m)
+        z2 = stats.norm.ppf(1.0 - 1.0 / (m * math.e))
+        sr_star_daily = math.sqrt(variance_sr_daily) * ((1.0 - euler_gamma) * z1 + euler_gamma * z2)
+
+    skew = float(stats.skew(r, bias=False)) if n > 2 else 0.0
+    kurt_excess = float(stats.kurtosis(r, fisher=True, bias=False)) if n > 3 else 0.0
+    kurt_pearson = kurt_excess + 3.0
+
+    denom_sq = 1.0 - skew * sr_daily + ((kurt_pearson - 1.0) / 4.0) * (sr_daily ** 2)
+    denom = math.sqrt(max(1e-9, denom_sq))
+    dsr_z = ((sr_daily - sr_star_daily) * math.sqrt(n - 1)) / denom
+    dsr_prob = float(stats.norm.cdf(dsr_z))
+    psr = probabilistic_sharpe_ratio(r, benchmark_sr=0.0, periods_per_year=periods_per_year)
+    return {
+        "sharpe_annual": round(sr_annual, 4),
+        "psr": round(psr, 4),
+        "dsr_prob": round(dsr_prob, 4),
+        "dsr_z": round(dsr_z, 4),
+    }

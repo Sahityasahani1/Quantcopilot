@@ -40,6 +40,11 @@ class PortfolioSummarySchema(BaseModel):
     margin_usage: float
     sharpe_ratio: float
     var_99: float
+    cvar_99: Optional[float] = None
+    parametric_var_99: Optional[float] = None
+    cornish_fisher_var_99: Optional[float] = None
+    insufficient_history: Optional[bool] = False
+    data_source: Optional[str] = None
     positions: List[PositionSchema]
 
 class GNNRiskNodeSchema(BaseModel):
@@ -153,12 +158,17 @@ class IndianMarketTickerSchema(BaseModel):
     fifty_two_week_high: Optional[float] = None
     fifty_two_week_low: Optional[float] = None
     timestamp: int
+    is_simulated: Optional[bool] = False
+    data_source: Optional[str] = None
+    data_staleness_ms: Optional[int] = None
 
 class IndianMarketPayloadSchema(BaseModel):
     exchange: str
     timestamp: str
     latency_avg_ms: float
     market_status: Optional[MarketStatusSchema] = None
+    is_simulated: Optional[bool] = False
+    data_source: Optional[str] = None
     tickers: List[IndianMarketTickerSchema]
 
 
@@ -219,6 +229,16 @@ class MasterSyncResponseSchema(BaseModel):
     bse_count: int
     message: str
 
+class OptionExpiryItemSchema(BaseModel):
+    expiry_str: str
+    iso_date: str
+    kind: str
+    days_to_expiry: int
+
+class OptionExpiriesResponseSchema(BaseModel):
+    symbol: str
+    expiries: List[OptionExpiryItemSchema]
+
 class OptionStrikeSchema(BaseModel):
     strike_price: float
     call_oi: int
@@ -228,11 +248,17 @@ class OptionStrikeSchema(BaseModel):
     call_ltp: float
     call_delta: float
     call_gamma: float
+    call_theta: Optional[float] = None
+    call_vega: Optional[float] = None
+    call_gex: Optional[float] = None
     put_ltp: float
     put_iv: float
     put_volume: int
     put_delta: float
     put_gamma: float
+    put_theta: Optional[float] = None
+    put_vega: Optional[float] = None
+    put_gex: Optional[float] = None
     put_oi: int
     put_change_oi: int
 
@@ -246,6 +272,11 @@ class OptionChainPayloadSchema(BaseModel):
     expiry_date: str
     gnn_gamma_risk_index: float
     gnn_regime: str
+    net_gex: Optional[float] = None
+    gex_flip_strike: Optional[float] = None
+    is_simulated: Optional[bool] = False
+    data_source: Optional[str] = None
+    data_staleness_ms: Optional[int] = None
     strikes: List[OptionStrikeSchema]
 
 class MarketDepthEntrySchema(BaseModel):
@@ -259,6 +290,8 @@ class MarketDepthSchema(BaseModel):
     asks: List[MarketDepthEntrySchema]
     total_buy_qty: int
     total_sell_qty: int
+    is_simulated: Optional[bool] = False
+    data_source: Optional[str] = None
 
 class CandleBarSchema(BaseModel):
     time: int
@@ -485,6 +518,9 @@ class DetectedChartPatternSchema(BaseModel):
     status: str
     pivots: List[PatternPivotSchema]
     description: str
+    historical_win_rate: Optional[float] = None
+    volume_confirmed: Optional[bool] = None
+    divergence: Optional[str] = None
     actionable_guidance: Optional[str] = None
     actionableGuidance: Optional[str] = None
 
@@ -688,6 +724,9 @@ class AssetAuditItemSchema(BaseModel):
     actionable_playbook: Optional[str] = None
     actionablePlaybook: Optional[str] = None
     timestamp: str
+    data_source: Optional[str] = None
+    is_simulated: Optional[bool] = False
+    data_staleness_ms: Optional[int] = None
 
 
 class UniverseAuditResponseSchema(BaseModel):
@@ -699,6 +738,8 @@ class UniverseAuditResponseSchema(BaseModel):
     bearish_count: int
     neutral_count: int
     top_policy_tailwind: str
+    data_source: Optional[str] = None
+    is_simulated: Optional[bool] = False
     items: List[AssetAuditItemSchema]
 
 
@@ -722,6 +763,8 @@ class LiveYfinanceQuoteSchema(BaseModel):
     currency: str = "INR"
     last_updated: str
     source: str = "yfinance"
+    is_simulated: Optional[bool] = False
+    data_staleness_ms: Optional[int] = None
 
 
 class BatchLiveQuotesRequestSchema(BaseModel):

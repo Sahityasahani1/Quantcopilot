@@ -334,7 +334,7 @@ class CustomerPortfolioDB:
                     return False, f"Customer with email '{clean_email}' already exists", None
 
             # Generate unique ID
-            cid = f"cust_{clean_name.lower().replace(' ', '_')[:12]}_{hashlib.md5(clean_email.encode()).hexdigest()[:4]}"
+            cid = f"cust_{clean_name.lower().replace(' ', '_')[:12]}_{hashlib.sha256(clean_email.encode()).hexdigest()[:4]}"
             now = datetime.now(timezone.utc).isoformat()
 
             new_customer = {

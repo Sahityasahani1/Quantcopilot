@@ -9,6 +9,9 @@ import re
 from typing import List, Dict, Any, Optional
 import feedparser
 import httpx
+import logging
+
+logger = logging.getLogger(__name__)
 
 SEBI_POLICIES_DATABASE = [
     {
@@ -105,10 +108,99 @@ SEBI_POLICIES_DATABASE = [
 ]
 
 
+# Sector/company alias dictionary covering all Nifty / NSE equities and sector keywords
+UNIVERSE_POLICY_PROFILE: Dict[str, Dict[str, Any]] = {
+    "RELIANCE": {"sectors": ["energy", "petrochemical", "green", "solar", "hydrogen", "telecom"], "keywords": ["reliance", "jio", "oil", "refin"]},
+    "TCS": {"sectors": ["it", "tech", "software", "algo"], "keywords": ["tcs", "tata consultancy", "software export"]},
+    "INFY": {"sectors": ["it", "tech", "software", "algo"], "keywords": ["infosys", "software export"]},
+    "WIPRO": {"sectors": ["it", "tech", "software"], "keywords": ["wipro", "it services"]},
+    "HCLTECH": {"sectors": ["it", "tech", "software"], "keywords": ["hcl tech", "hcl"]},
+    "TECHM": {"sectors": ["it", "tech", "telecom"], "keywords": ["tech mahindra"]},
+    "LTIM": {"sectors": ["it", "tech"], "keywords": ["ltimindtree", "l&t infotech"]},
+    "HDFCBANK": {"sectors": ["banking", "nbfc", "credit", "rbi", "f&o"], "keywords": ["hdfc bank", "private bank", "tier-1"]},
+    "ICICIBANK": {"sectors": ["banking", "nbfc", "credit", "rbi", "f&o"], "keywords": ["icici bank", "private bank"]},
+    "SBIN": {"sectors": ["banking", "psu", "credit", "rbi", "f&o"], "keywords": ["state bank", "sbi", "psu bank"]},
+    "AXISBANK": {"sectors": ["banking", "credit", "rbi"], "keywords": ["axis bank"]},
+    "KOTAKBANK": {"sectors": ["banking", "credit", "rbi"], "keywords": ["kotak mahindra", "kotak bank"]},
+    "INDUSINDBK": {"sectors": ["banking", "credit", "rbi"], "keywords": ["indusind"]},
+    "BANKBARODA": {"sectors": ["banking", "psu", "rbi"], "keywords": ["bank of baroda", "psu bank"]},
+    "PNB": {"sectors": ["banking", "psu", "rbi"], "keywords": ["punjab national bank", "pnb"]},
+    "CANBK": {"sectors": ["banking", "psu", "rbi"], "keywords": ["canara bank"]},
+    "BAJFINANCE": {"sectors": ["nbfc", "consumer finance", "rbi"], "keywords": ["bajaj finance", "nbfc", "unsecured"]},
+    "BAJAJFINSV": {"sectors": ["nbfc", "insurance", "financial"], "keywords": ["bajaj finserv"]},
+    "JIOFIN": {"sectors": ["nbfc", "fintech", "aif"], "keywords": ["jio financial"]},
+    "SBILIFE": {"sectors": ["insurance", "irdai", "financial"], "keywords": ["sbi life", "life insurance"]},
+    "HDFCLIFE": {"sectors": ["insurance", "irdai", "financial"], "keywords": ["hdfc life", "life insurance"]},
+    "TATAMOTORS": {"sectors": ["auto", "ev", "battery", "fame"], "keywords": ["tata motors", "ev", "electric vehicle", "tmpv"]},
+    "MARUTI": {"sectors": ["auto", "ev"], "keywords": ["maruti suzuki", "passenger vehicle"]},
+    "M&M": {"sectors": ["auto", "ev", "tractor"], "keywords": ["mahindra", "suv"]},
+    "EICHERMOT": {"sectors": ["auto", "ev"], "keywords": ["eicher", "royal enfield"]},
+    "HEROMOTOCO": {"sectors": ["auto", "ev"], "keywords": ["hero motocorp", "two-wheeler"]},
+    "BAJAJ-AUTO": {"sectors": ["auto", "ev"], "keywords": ["bajaj auto", "two-wheeler"]},
+    "ONGC": {"sectors": ["energy", "oil", "gas", "psu"], "keywords": ["ongc", "upstream oil", "crude"]},
+    "BPCL": {"sectors": ["energy", "oil", "refining", "psu"], "keywords": ["bpcl", "bharat petroleum"]},
+    "NTPC": {"sectors": ["power", "renewable", "solar", "psu"], "keywords": ["ntpc", "thermal", "green energy"]},
+    "POWERGRID": {"sectors": ["power", "transmission", "psu"], "keywords": ["power grid", "transmission"]},
+    "TATAPOWER": {"sectors": ["power", "renewable", "solar", "ev"], "keywords": ["tata power", "solar"]},
+    "COALINDIA": {"sectors": ["mining", "power", "psu"], "keywords": ["coal india", "mining"]},
+    "TATASTEEL": {"sectors": ["metals", "steel", "energy"], "keywords": ["tata steel", "steel", "carbon"]},
+    "JSWSTEEL": {"sectors": ["metals", "steel"], "keywords": ["jsw steel", "steel"]},
+    "HINDALCO": {"sectors": ["metals", "aluminium"], "keywords": ["hindalco", "aluminium"]},
+    "VEDL": {"sectors": ["metals", "mining"], "keywords": ["vedanta", "mining"]},
+    "BHARTIARTL": {"sectors": ["telecom", "digital"], "keywords": ["bharti airtel", "airtel", "spectrum"]},
+    "LT": {"sectors": ["infra", "engineering", "defence"], "keywords": ["larsen", "infrastructure", "capex"]},
+    "HAL": {"sectors": ["defence", "aerospace", "psu"], "keywords": ["hindustan aeronautics", "hal", "defence"]},
+    "BEL": {"sectors": ["defence", "electronics", "psu"], "keywords": ["bharat electronics", "defence", "bel"]},
+    "ADANIENT": {"sectors": ["infra", "energy", "solar", "hydrogen"], "keywords": ["adani enterprises", "adani"]},
+    "ADANIPORTS": {"sectors": ["infra", "ports", "logistics"], "keywords": ["adani ports"]},
+    "SUNPHARMA": {"sectors": ["pharma", "healthcare"], "keywords": ["sun pharma", "fda", "pharmaceutical"]},
+    "CIPLA": {"sectors": ["pharma", "healthcare"], "keywords": ["cipla", "pharmaceutical"]},
+    "DRREDDY": {"sectors": ["pharma", "healthcare"], "keywords": ["dr reddy", "pharmaceutical"]},
+    "DIVISLAB": {"sectors": ["pharma", "healthcare"], "keywords": ["divi", "api pharma"]},
+    "APOLLOHOSP": {"sectors": ["healthcare", "hospitals"], "keywords": ["apollo hospitals"]},
+    "ITC": {"sectors": ["fmcg", "tobacco", "gst"], "keywords": ["itc", "cigarette", "fmcg"]},
+    "HINDUNILVR": {"sectors": ["fmcg", "consumer"], "keywords": ["hindustan unilever", "hul"]},
+    "NESTLEIND": {"sectors": ["fmcg", "food"], "keywords": ["nestle"]},
+    "BRITANNIA": {"sectors": ["fmcg", "food"], "keywords": ["britannia"]},
+    "TATACONSUM": {"sectors": ["fmcg", "consumer"], "keywords": ["tata consumer"]},
+    "ASIANPAINT": {"sectors": ["paints", "chemicals", "consumer"], "keywords": ["asian paints"]},
+    "PIDILITIND": {"sectors": ["chemicals", "adhesives"], "keywords": ["pidilite"]},
+    "ULTRACEMCO": {"sectors": ["cement", "infra"], "keywords": ["ultratech", "cement"]},
+    "GRASIM": {"sectors": ["cement", "chemicals"], "keywords": ["grasim"]},
+    "SHREECEM": {"sectors": ["cement", "infra"], "keywords": ["shree cement"]},
+    "TITAN": {"sectors": ["consumer", "jewellery", "gold"], "keywords": ["titan", "customs duty gold"]},
+    "DMART": {"sectors": ["retail", "consumer"], "keywords": ["avenue supermarts", "dmart"]},
+    "TRENT": {"sectors": ["retail", "consumer"], "keywords": ["trent", "retail"]},
+    "ZOMATO": {"sectors": ["internet", "tech", "gst"], "keywords": ["zomato", "food delivery"]},
+    "IRCTC": {"sectors": ["railways", "tourism", "psu"], "keywords": ["irctc", "railway"]},
+    "INDIGO": {"sectors": ["aviation", "transport"], "keywords": ["interglobe", "indigo", "aviation"]},
+    "DLF": {"sectors": ["real estate", "reit"], "keywords": ["dlf", "real estate"]},
+    "POLYCAB": {"sectors": ["cables", "electrical", "infra"], "keywords": ["polycab", "cables"]},
+    "SIEMENS": {"sectors": ["engineering", "power", "railways"], "keywords": ["siemens", "automation"]},
+    "NIFTY 50": {"sectors": ["index", "derivatives", "f&o"], "keywords": ["nifty", "index derivatives", "sebi"]},
+    "BANKNIFTY": {"sectors": ["banking", "index", "derivatives", "f&o"], "keywords": ["bank nifty", "banking index"]},
+}
+
+
+def _match_symbols_in_text(text_lower: str) -> List[str]:
+    matched: List[str] = []
+    for sym, prof in UNIVERSE_POLICY_PROFILE.items():
+        clean_sym = sym.replace(" ", "").lower()
+        if sym.lower() in text_lower or clean_sym in text_lower:
+            matched.append(sym)
+            continue
+        if any(kw in text_lower for kw in prof["keywords"]):
+            matched.append(sym)
+            continue
+        if any(sec in text_lower for sec in prof["sectors"]):
+            matched.append(sym)
+    return matched
+
+
 class SebiPolicyTracker:
     """
     Engine to filter and match daily Indian regulatory announcements with equity tickers.
-    Ingests live circulars directly from SEBI RSS feed and merges with structural policy frameworks.
+    Ingests live circulars directly from SEBI RSS feed and matches across the entire equity universe.
     """
 
     def __init__(self):
@@ -119,7 +211,7 @@ class SebiPolicyTracker:
     def sync_live_sebi_rss(self, limit: int = 25) -> int:
         """
         Ingests real-time official regulatory circulars directly from SEBI RSS feed.
-        Parses XML, classifies regulatory categories, determines impacted tickers, and updates cache.
+        Parses XML, classifies regulatory categories, dynamically matches all covered symbols, and updates cache.
         """
         rss_url = "https://www.sebi.gov.in/sebirss.xml"
         try:
@@ -146,7 +238,6 @@ class SebiPolicyTracker:
 
                 t_lower = f"{title} {summary}".lower()
 
-                # Dynamic regulatory category classification
                 if any(k in t_lower for k in ["derivative", "f&o", "futures", "options", "expiry", "lot size", "margin"]):
                     category = "DERIVATIVES_FNO"
                     impact = "HIGH"
@@ -175,12 +266,7 @@ class SebiPolicyTracker:
                     category = "CAPITAL_MARKET_REGULATION"
                     impact = "MEDIUM"
 
-                # Detect mentioned tickers or affected sectors
-                matched_tickers = []
-                for sym in ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "SBIN", "TATAMOTORS", "TATASTEEL"]:
-                    if sym.lower() in t_lower:
-                        matched_tickers.append(sym)
-
+                matched_tickers = _match_symbols_in_text(t_lower)
                 if not matched_tickers:
                     matched_tickers = ["NIFTY 50", "All Listed Equities"]
 
@@ -212,7 +298,7 @@ class SebiPolicyTracker:
 
         except Exception as e:
             self._sync_error = str(e)
-            print(f"Error syncing live SEBI RSS: {e}")
+            logger.warning("Error syncing live SEBI RSS: %s", e)
             return 0
 
     def get_all_policies(self, category: Optional[str] = None) -> List[Dict[str, Any]]:

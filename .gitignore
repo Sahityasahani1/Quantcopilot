@@ -13,6 +13,8 @@ frontend/npm-debug.log*
 frontend/yarn-debug.log*
 frontend/yarn-error.log*
 frontend/.pnpm-debug.log*
+frontend/test-results/
+frontend/playwright-report/
 
 node_modules/
 .next/
@@ -37,6 +39,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+!frontend/lib/
+!frontend/lib/**
 lib64/
 parts/
 sdist/
@@ -52,9 +56,15 @@ MANIFEST
 *.pt
 *.pth
 *.onnx
+*.onnx.data
 *.pkl
 *.h5
 *.joblib
+*.npz
+catboost_info/
+mlruns/
+ml_service/checkpoints_backup_*/
+ml_service/checkpoints/*.backup_*.json
 ml_service/__pycache__/
 backend/app/__pycache__/
 backend/app/routers/__pycache__/
@@ -96,6 +106,13 @@ yarn-error.log*
 *.sqlite3
 *.db
 *.log
+backups/
+
+# Temporary Docs & Training Logs
+*.docx
+clf_dir_log.txt
+logs_phase1_*.txt
+roadmap_extracted.txt
 
 # Raw External Data Bank Archive
 NSE-Data-bank-main/

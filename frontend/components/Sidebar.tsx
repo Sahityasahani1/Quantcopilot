@@ -15,10 +15,9 @@ import {
   ChevronRight,
   ShieldCheck,
   Target,
+  ClipboardList,
   BrainCircuit,
-  Binary,
-  Radio,
-  ExternalLink
+  Binary
 } from "lucide-react";
 
 interface NavItem {
@@ -26,7 +25,7 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   badge?: string;
-  badgeVariant?: "emerald" | "gold" | "slate";
+  badgeVariant?: "emerald" | "gold" | "slate" | "cyan";
 }
 
 interface NavSection {
@@ -48,6 +47,11 @@ export const Sidebar: React.FC = () => {
       title: "MARKETS & EXECUTION",
       items: [
         { 
+          id: "dashboard", 
+          label: "Overview Dashboard", 
+          icon: <LayoutDashboard className="h-4 w-4" /> 
+        },
+        { 
           id: "equity_terminal", 
           label: "Equity Terminal (Synced)", 
           icon: <CandlestickChart className="h-4 w-4 text-[#159570]" />,
@@ -56,7 +60,7 @@ export const Sidebar: React.FC = () => {
         },
         { 
           id: "fno_terminal", 
-          label: "F&O Options Terminal", 
+          label: "F&O Trading Desk", 
           icon: <CandlestickChart className="h-4 w-4" /> 
         },
         { 
@@ -116,7 +120,14 @@ export const Sidebar: React.FC = () => {
           id: "portfolio_lab", 
           label: "Live Portfolio Lab", 
           icon: <FlaskConical className="h-4 w-4" />,
-          badge: "YF MTM",
+          badge: "LIVE YF",
+          badgeVariant: "cyan"
+        },
+        { 
+          id: "orders", 
+          label: "Order Blotter & Audit", 
+          icon: <ClipboardList className="h-4 w-4" />,
+          badge: "OMS",
           badgeVariant: "slate"
         }
       ]
@@ -126,7 +137,7 @@ export const Sidebar: React.FC = () => {
       items: [
         { 
           id: "settings", 
-          label: "Hotkeys & Telemetry", 
+          label: "Workstation Settings", 
           icon: <Settings className="h-4 w-4" /> 
         }
       ]

@@ -35,11 +35,15 @@ import {
   ShieldCheck,
   Compass,
   ExternalLink,
+  XCircle,
+  AlertTriangle,
+  Loader2,
   Sparkles,
   Lightbulb,
   Info
 } from "lucide-react";
 import { getApiBaseUrl } from "../lib/api";
+import { ApiError, newClientOrderId, placeOrder } from "../lib/oms";
 
 const SUPPORTED_TICKERS = [
   { symbol: "RELIANCE", name: "Reliance Industries", type: "EQUITY" },
@@ -86,8 +90,28 @@ const SUPPORTED_TICKERS = [
   { symbol: "BANKNIFTY", name: "Bank Nifty Index", type: "INDEX" }
 ];
 
+/** The DRL engine emits PPO stance names; the workstation renders the 4 base actions. */
+const normalizeDrlAction = (raw?: string): DRLActionType => {
+  switch (raw) {
+    case "BUY_LONG":
+    case "LONG":
+      return "LONG";
+    case "SELL_SHORT":
+    case "SHORT":
+      return "SHORT";
+    case "HEDGE_REDUCE":
+    case "HEDGE":
+      return "HEDGE";
+    case "HOLD_WAIT":
+    case "HOLD":
+      return "HOLD";
+    default:
+      return "HOLD";
+  }
+};
+
 export const StrategyLab: React.FC = () => {
-  const { addPosition, setActiveTab: setRootActiveTab } = usePortfolioStore();
+  const { applyOmsFill, setActiveTab: setRootActiveTab } = usePortfolioStore();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
   const [activeSubTab, setActiveSubTab] = useState<"DRL_AGENT" | "DEEP_FORECASTER">("DRL_AGENT");
   const [selectedHorizon, setSelectedHorizon] = useState<30 | 60 | 90>(90);
@@ -105,11 +129,12 @@ export const StrategyLab: React.FC = () => {
   const [hoveredForecastIndex, setHoveredForecastIndex] = useState<number | null>(null);
   const [deploymentNotification, setDeploymentNotification] = useState<{
     message: string;
-    qty: number;
-    symbol: string;
-    side: "LONG" | "SHORT";
-    price: number;
+    status: "FILLED" | "REJECTED" | "ERROR" | "SKIPPED";
+    rule?: string;
+    orderId?: string;
   } | null>(null);
+  const [isDeploying, setIsDeploying] = useState<boolean>(false);
+  const drlAction = normalizeDrlAction(drlSignal?.recommendedAction);
 
   // Fetch live signals and backtests
   const fetchStrategyData = async (symbol: string, horizon: number = selectedHorizon) => {
@@ -119,7 +144,16 @@ export const StrategyLab: React.FC = () => {
       const sigRes = await fetch(`${getApiBaseUrl()}/api/v1/strategy/drl-agent/${encodeURIComponent(symbol)}`);
       if (sigRes.ok) {
         const sigJson = await sigRes.json();
-        setDrlSignal(sigJson);
+        setDrlSignal({
+          ...sigJson,
+          recommendedAction: normalizeDrlAction(sigJson.recommendedAction),
+          actionDistribution: (sigJson.actionDistribution || []).map(
+            (item: { action?: string; probability: number; probPct: number; qValue: number }) => ({
+              ...item,
+              action: normalizeDrlAction(item.action),
+            }),
+          ),
+        });
       }
 
       // 2. Fetch DRL Backtest Simulation
@@ -159,30 +193,73 @@ export const StrategyLab: React.FC = () => {
     fetchStrategyData(selectedSymbol, selectedHorizon);
   };
 
-  const handleDeploySignal = () => {
+  const handleDeploySignal = async () => {
     if (!drlSignal) return;
-    const side: "LONG" | "SHORT" = drlSignal.recommendedAction === "SHORT" ? "SHORT" : "LONG";
-    const qty = drlSignal.recommendedQuantity || Math.max(1, Math.floor(capital / Math.max(1, drlSignal.currentPrice)));
-    
-    addPosition({
-      symbol: drlSignal.symbol,
-      quantity: qty,
-      entry_price: drlSignal.currentPrice,
-      side: side,
-      leverage: leverage || 1.0,
-    });
+    const action = normalizeDrlAction(drlSignal.recommendedAction);
+    if (action === "HOLD") return;
+    if (action === "HEDGE") {
+      setDeploymentNotification({
+        status: "SKIPPED",
+        message: "HEDGE signals require index-option routing and are not auto-deployed from the Strategy Lab.",
+      });
+      setTimeout(() => setDeploymentNotification(null), 7000);
+      return;
+    }
 
-    setDeploymentNotification({
-      message: `Position executed! Deployed ${qty} units of ${drlSignal.symbol} (${side}) into active portfolio.`,
-      qty,
-      symbol: drlSignal.symbol,
-      side,
-      price: drlSignal.currentPrice,
-    });
+    const side: "BUY" | "SELL" = action === "SHORT" ? "SELL" : "BUY";
+    const positionSide: "LONG" | "SHORT" = action === "SHORT" ? "SHORT" : "LONG";
+    const qty =
+      drlSignal.recommendedQuantity ||
+      Math.max(1, Math.floor(capital / Math.max(1, drlSignal.currentPrice)));
 
-    setTimeout(() => {
-      setDeploymentNotification(null);
-    }, 7000);
+    setIsDeploying(true);
+    try {
+      const order = await placeOrder({
+        client_order_id: newClientOrderId("drl"),
+        symbol: drlSignal.symbol,
+        exchange: "NSE",
+        segment: "EQ",
+        product_type: "INTRADAY",
+        side,
+        order_type: "MARKET",
+        qty,
+        ltp: drlSignal.currentPrice,
+        stop_loss_price: drlSignal.suggestedStopLoss ?? null,
+        target_price: drlSignal.suggestedTarget ?? null,
+        algo_id: "strategy_lab_drl",
+        strategy_version: "ppo_gae_v2",
+        signal_id: drlSignal.timestamp,
+      });
+
+      if (order.status === "FILLED") {
+        applyOmsFill({
+          symbol: order.symbol,
+          side: order.side,
+          quantity: order.filled_qty || qty,
+          price: drlSignal.currentPrice,
+          leverage: leverage || 1.0,
+        });
+        setDeploymentNotification({
+          status: "FILLED",
+          orderId: order.id,
+          message: `OMS filled ${order.filled_qty || qty} units of ${order.symbol} (${positionSide}) after pre-trade RMS.`,
+        });
+      } else {
+        setDeploymentNotification({
+          status: "REJECTED",
+          rule: order.rejection_rule ?? undefined,
+          message: order.rejection_reason ?? "Pre-trade risk rejected this signal.",
+        });
+      }
+    } catch (err) {
+      setDeploymentNotification({
+        status: "ERROR",
+        message: err instanceof ApiError ? err.message : "Order submission failed.",
+      });
+    } finally {
+      setIsDeploying(false);
+      setTimeout(() => setDeploymentNotification(null), 8000);
+    }
   };
 
   const getActionColor = (action?: DRLActionType) => {
@@ -372,21 +449,51 @@ export const StrategyLab: React.FC = () => {
 
       {/* Notification Toast for Position Deployment */}
       {deploymentNotification && (
-        <div className="flex items-center justify-between bg-[#161C19] border border-[#159570]/40 rounded-sm px-5 py-3.5 shadow-xl text-xs font-sans">
+        <div
+          className={`flex items-center justify-between rounded-sm px-5 py-3.5 shadow-xl text-xs font-sans border ${
+            deploymentNotification.status === "FILLED"
+              ? "bg-[#161C19] border-[#159570]/40"
+              : deploymentNotification.status === "REJECTED"
+                ? "bg-[#1B1214] border-[#C45D62]/40"
+                : "bg-[#1A1710] border-[#B89655]/40"
+          }`}
+        >
           <div className="flex items-center space-x-3">
-            <CheckCircle2 className="h-4 w-4 text-[#42A77A] flex-shrink-0" />
+            {deploymentNotification.status === "FILLED" ? (
+              <CheckCircle2 className="h-4 w-4 text-[#42A77A] flex-shrink-0" />
+            ) : deploymentNotification.status === "REJECTED" ? (
+              <XCircle className="h-4 w-4 text-[#C45D62] flex-shrink-0" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 text-[#B89655] flex-shrink-0" />
+            )}
             <div>
               <span className="font-semibold text-[#F2F0E8] uppercase tracking-wide">
-                Live Order Dispatched:
+                {deploymentNotification.status === "FILLED"
+                  ? "Live Order Filled"
+                  : deploymentNotification.status === "REJECTED"
+                    ? "RMS Rejected"
+                    : deploymentNotification.status === "ERROR"
+                      ? "Order Error"
+                      : "Signal Not Auto-Deployed"}
+                :
               </span>{" "}
               <span className="text-[#A7ADA8]">{deploymentNotification.message}</span>
+              {deploymentNotification.rule && (
+                <span className="ml-2 font-mono text-[#C45D62]">{deploymentNotification.rule}</span>
+              )}
             </div>
           </div>
           <button
-            onClick={() => setRootActiveTab("portfolio_lab")}
+            onClick={() =>
+              setRootActiveTab(
+                deploymentNotification.status === "FILLED" ? "portfolio_lab" : "orders",
+              )
+            }
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#111614] hover:bg-[#1B2420] text-[#F2F0E8] border border-white/[0.065] rounded-sm text-xs font-medium transition-colors ml-4"
           >
-            <span>View In Portfolio</span>
+            <span>
+              {deploymentNotification.status === "FILLED" ? "View In Portfolio" : "Open Order Blotter"}
+            </span>
             <ExternalLink className="h-3.5 w-3.5 text-[#A7ADA8]" />
           </button>
         </div>
@@ -416,12 +523,12 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans text-[#A7ADA8] uppercase tracking-wider mb-1">Recommended Action</div>
-                  <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs font-semibold font-mono border ${getActionColor(drlSignal?.recommendedAction)}`}>
-                    {drlSignal?.recommendedAction === "LONG" && <TrendingUp className="h-3.5 w-3.5 text-[#42A77A]" />}
-                    {drlSignal?.recommendedAction === "SHORT" && <TrendingDown className="h-3.5 w-3.5 text-[#C45D62]" />}
-                    {drlSignal?.recommendedAction === "HEDGE" && <ShieldAlert className="h-3.5 w-3.5 text-[#B89655]" />}
-                    {drlSignal?.recommendedAction === "HOLD" && <Activity className="h-3.5 w-3.5 text-[#A7ADA8]" />}
-                    {drlSignal?.recommendedAction || "EVALUATING..."}
+                  <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs font-semibold font-mono border ${getActionColor(drlAction)}`}>
+                    {drlAction === "LONG" && <TrendingUp className="h-3.5 w-3.5 text-[#42A77A]" />}
+                    {drlAction === "SHORT" && <TrendingDown className="h-3.5 w-3.5 text-[#C45D62]" />}
+                    {drlAction === "HEDGE" && <ShieldAlert className="h-3.5 w-3.5 text-[#B89655]" />}
+                    {drlAction === "HOLD" && <Activity className="h-3.5 w-3.5 text-[#A7ADA8]" />}
+                    {drlAction || "EVALUATING..."}
                   </div>
                 </div>
 
@@ -461,11 +568,19 @@ export const StrategyLab: React.FC = () => {
               {/* Direct Deployment Button */}
               <button
                 onClick={handleDeploySignal}
-                disabled={!drlSignal || drlSignal.recommendedAction === "HOLD"}
+                disabled={!drlSignal || drlAction === "HOLD" || isDeploying}
                 className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] text-xs font-semibold font-sans uppercase tracking-wider py-2.5 rounded-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <Send className="h-3.5 w-3.5" />
-                <span>Deploy Signal to Portfolio ({drlSignal?.recommendedQuantity || 1} Qty)</span>
+                {isDeploying ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {isDeploying
+                    ? "Validating pre-trade RMS…"
+                    : `Deploy Signal to OMS (${drlSignal?.recommendedQuantity || 1} Qty)`}
+                </span>
               </button>
             </div>
 
@@ -690,15 +805,15 @@ export const StrategyLab: React.FC = () => {
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Sharpe Ratio</div>
               <div className="text-lg font-bold text-[#F2F0E8]">
-                {backtestData?.sharpeRatio || 2.18}
+                {backtestData ? backtestData.sharpeRatio : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Benchmark: 1.12</div>
+              <div className="text-[9px] text-[#68716C]">Benchmark: 1.00</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Alpha vs Index</div>
               <div className="text-lg font-bold text-[#42A77A]">
-                +{backtestData?.alphaPct || 13.3}%
+                {backtestData ? `${backtestData.alphaPct >= 0 ? "+" : ""}${backtestData.alphaPct}%` : "--"}
               </div>
               <div className="text-[9px] text-[#68716C]">Excess Return</div>
             </div>
@@ -706,33 +821,33 @@ export const StrategyLab: React.FC = () => {
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Max Drawdown</div>
               <div className="text-lg font-bold text-[#C45D62]">
-                {backtestData?.maxDrawdownPct || -6.4}%
+                {backtestData ? `${backtestData.maxDrawdownPct}%` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Bench: {backtestData?.benchmarkMaxDrawdownPct || -14.2}%</div>
+              <div className="text-[9px] text-[#68716C]">Bench: {backtestData ? `${backtestData.benchmarkMaxDrawdownPct}%` : "--"}</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Win Rate</div>
               <div className="text-lg font-bold text-[#F2F0E8]">
-                {backtestData?.winRatePct || 65.5}%
+                {backtestData ? `${backtestData.winRatePct}%` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Trades: {backtestData?.totalTrades || 38}</div>
+              <div className="text-[9px] text-[#68716C]">Trades: {backtestData ? backtestData.totalTrades : "--"}</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Profit Factor</div>
               <div className="text-lg font-bold text-[#F2F0E8]">
-                {backtestData?.profitFactor || 2.34}x
+                {backtestData ? `${backtestData.profitFactor}x` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Sortino: {backtestData?.sortinoRatio || 2.85}</div>
+              <div className="text-[9px] text-[#68716C]">Sortino: {backtestData ? backtestData.sortinoRatio : "--"}</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
               <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Agent Return</div>
               <div className="text-lg font-bold text-[#42A77A]">
-                +{backtestData?.agentReturnPct || 24.5}%
+                {backtestData ? `${backtestData.agentReturnPct >= 0 ? "+" : ""}${backtestData.agentReturnPct}%` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">₹{backtestData?.finalAgentEquity?.toLocaleString("en-IN") || "124,500"}</div>
+              <div className="text-[9px] text-[#68716C]">₹{backtestData?.finalAgentEquity?.toLocaleString("en-IN") || "--"}</div>
             </div>
           </div>
 

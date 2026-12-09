@@ -38,9 +38,11 @@ export const Header: React.FC = () => {
   const { 
     gnnRisk, 
     connectionStatus, 
-    marketStatus, 
+    marketStatus,
+    isSimulatedFeed,
     indianTickers,
-    fetchMarketData, 
+    fetchMarketData,
+    fetchPortfolioSummary,
     initLiveFeed,
     hydrateFromStorage,
     fetchSavedPositionsFromBackend,
@@ -58,8 +60,9 @@ export const Header: React.FC = () => {
   useEffect(() => {
     hydrateFromStorage();
     fetchSavedPositionsFromBackend();
+    fetchPortfolioSummary();
     fetchGnnRiskMetrics();
-  }, [hydrateFromStorage, fetchSavedPositionsFromBackend, fetchGnnRiskMetrics]);
+  }, [hydrateFromStorage, fetchSavedPositionsFromBackend, fetchPortfolioSummary, fetchGnnRiskMetrics]);
 
   // Global Ctrl+K / Cmd+K keyboard shortcut
   useEffect(() => {
@@ -104,6 +107,7 @@ export const Header: React.FC = () => {
 
   const isMarketOpen = marketStatus ? marketStatus.is_market_open : false;
   const isPreOpen = marketStatus?.status === "PRE_OPEN";
+  const isHoliday = marketStatus?.status === "HOLIDAY";
 
   // Real-time Marquee data enriched from store
   const marqueeItems = useMemo(() => {
@@ -148,18 +152,36 @@ export const Header: React.FC = () => {
 
           <div className="h-4 w-[1px] bg-white/[0.065] hidden sm:block" />
 
-          {/* Exchange Connection Pill: NSE Live 12ms WebSocket */}
-          <div className="hidden sm:flex items-center space-x-1.5 bg-[#111614] border border-white/[0.065] rounded-[3px] px-2 py-0.5 text-[10px] font-mono text-[#A7ADA8]">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                connectionStatus === "CONNECTED" ? "bg-[#159570]" : "bg-[#B89655]"
-              }`} />
-              <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${
-                connectionStatus === "CONNECTED" ? "bg-[#159570]" : "bg-[#B89655]"
-              }`} />
+          {/* Live Indian Stock Market Session Badge - Restrained Institutional */}
+          <div className="hidden sm:flex items-center space-x-2.5 bg-[#111614] border border-white/[0.065] rounded-md px-2.5 py-1 text-xs transition-all duration-200">
+            <span className="flex h-1.5 w-1.5 relative">
+              {isMarketOpen ? (
+                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#159570]" />
+              ) : isPreOpen ? (
+                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#B89655]" />
+              ) : isHoliday ? (
+                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#C45D62]" />
+              ) : (
+                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#68716C]" />
+              )}
             </span>
-            <span className="text-[#F2F0E8] font-medium">NSE Live</span>
-            <span className="text-[#68716C]">12ms WS</span>
+
+            <span className="font-sans text-[11px] font-medium text-[#A7ADA8] tracking-wide" title={marketStatus?.message || ""}>
+              {isMarketOpen
+                ? "NSE ● MARKET OPEN"
+                : isPreOpen
+                ? "NSE ● PRE-OPEN"
+                : isHoliday
+                ? "NSE ● HOLIDAY"
+                : "NSE ● MARKET CLOSED"}
+            </span>
+
+            <span className="text-[#68716C]/60">|</span>
+
+            <div className="flex items-center space-x-1.5 text-[#68716C] font-mono text-[11px] tabular-nums">
+              <Clock className="h-3 w-3 text-[#68716C]" />
+              <span className="text-[#A7ADA8]">{istTime || "IST"}</span>
+            </div>
           </div>
 
           {/* Market Status Beacon */}
@@ -232,10 +254,24 @@ export const Header: React.FC = () => {
             </div>
           </div>
 
-          {/* IST Atomic Clock */}
-          <div className="hidden sm:flex items-center space-x-1 bg-[#111614] border border-white/[0.065] rounded-[3px] px-2 py-1 text-[11px] font-mono text-[#A7ADA8] tabular-nums">
-            <Clock className="h-3 w-3 text-[#68716C]" />
-            <span>{istTime || "IST"}</span>
+          {/* Feed & WebSocket Status Pill */}
+          <div className="flex items-center space-x-1.5 bg-[#111614] border border-white/[0.065] rounded-md px-2.5 py-1 text-[11px] font-mono transition-all duration-200">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isSimulatedFeed
+                  ? "bg-[#B89655]"
+                  : connectionStatus === "CONNECTED"
+                  ? "bg-[#159570]"
+                  : "bg-[#B89655]"
+              }`}
+            />
+            <span className="text-[#A7ADA8] hidden sm:inline transition-colors duration-200">
+              {isSimulatedFeed
+                ? "NON-PROD / CACHED"
+                : connectionStatus === "CONNECTED"
+                ? "LIVE FEED"
+                : connectionStatus}
+            </span>
           </div>
 
           {/* Global Cmd+K Search Trigger */}

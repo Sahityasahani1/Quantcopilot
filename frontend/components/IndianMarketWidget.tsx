@@ -397,10 +397,10 @@ export const IndianMarketWidget: React.FC = () => {
           const data = await res.json();
           setHistoryPayload(data);
         } else {
-          setHistoryPayload(generateFallbackSeries(selectedHistorySymbol));
+          setHistoryPayload(null);
         }
       } catch {
-        setHistoryPayload(generateFallbackSeries(selectedHistorySymbol));
+        setHistoryPayload(null);
       } finally {
         setIsLoadingHistory(false);
       }
@@ -408,38 +408,6 @@ export const IndianMarketWidget: React.FC = () => {
 
     fetchHistory();
   }, [selectedHistorySymbol]);
-
-  // Generates 1 full year (252 trading days) of fallback candles if network is offline
-  const generateFallbackSeries = (symbol: string): HistoricalSeriesPayload => {
-    const candles: HistoricalCandle[] = [];
-    let price = 1000.0;
-    const now = new Date();
-    for (let i = 252; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      const change = (Math.random() - 0.48) * 0.03;
-      const open = price;
-      const close = price * (1 + change);
-      const high = Math.max(open, close) * (1 + Math.random() * 0.01);
-      const low = Math.min(open, close) * (1 - Math.random() * 0.01);
-      price = close;
-      candles.push({
-        symbol,
-        date: d.toISOString().split("T")[0],
-        open_price: Number(open.toFixed(2)),
-        high_price: Number(high.toFixed(2)),
-        low_price: Number(low.toFixed(2)),
-        close_price: Number(close.toFixed(2)),
-        volume: Math.floor(Math.random() * 5000000) + 500000,
-        pct_change: Number((change * 100).toFixed(2))
-      });
-    }
-    return {
-      symbol,
-      company_name: symbol,
-      period: "1y",
-      candles
-    };
-  };
 
   const seenTokens = new Set<string>();
   const tickerList = Object.values(indianTickers).filter((t) => {

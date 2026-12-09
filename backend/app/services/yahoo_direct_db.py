@@ -185,7 +185,11 @@ class YahooDirectDBEngine:
                         low_price = EXCLUDED.low_price,
                         close_price = EXCLUDED.close_price,
                         volume = EXCLUDED.volume,
-                        pct_change = EXCLUDED.pct_change
+                        pct_change = EXCLUDED.pct_change,
+                        avg_price = COALESCE(NULLIF(historical_stock_data.avg_price, 0.0), EXCLUDED.close_price),
+                        delivery_qty = historical_stock_data.delivery_qty,
+                        delivery_pct = historical_stock_data.delivery_pct,
+                        trades_count = historical_stock_data.trades_count
                     """,
                     records
                 )
@@ -339,7 +343,11 @@ class YahooDirectDBEngine:
                             low_price = EXCLUDED.low_price,
                             close_price = EXCLUDED.close_price,
                             volume = EXCLUDED.volume,
-                            pct_change = EXCLUDED.pct_change
+                            pct_change = EXCLUDED.pct_change,
+                            avg_price = COALESCE(NULLIF(historical_stock_data.avg_price, 0.0), EXCLUDED.close_price),
+                            delivery_qty = historical_stock_data.delivery_qty,
+                            delivery_pct = historical_stock_data.delivery_pct,
+                            trades_count = historical_stock_data.trades_count
                         """,
                         chunk
                     )

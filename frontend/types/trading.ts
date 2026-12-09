@@ -13,6 +13,7 @@ export type DrawingToolType =
   | "PATTERN_DOUBLE_BOTTOM"
   | "PATTERN_DOUBLE_TOP"
   | "PATTERN_HEAD_AND_SHOULDERS"
+  | "PATTERN_INVERSE_HEAD_AND_SHOULDERS"
   | "PATTERN_BULL_FLAG"
   | "PATTERN_ASCENDING_TRIANGLE";
 
@@ -98,8 +99,13 @@ export interface DetectedPatternAPI {
     | "PATTERN_DOUBLE_BOTTOM"
     | "PATTERN_DOUBLE_TOP"
     | "PATTERN_HEAD_AND_SHOULDERS"
+    | "PATTERN_INVERSE_HEAD_AND_SHOULDERS"
     | "PATTERN_BULL_FLAG"
-    | "PATTERN_ASCENDING_TRIANGLE";
+    | "PATTERN_BEAR_FLAG"
+    | "PATTERN_ASCENDING_TRIANGLE"
+    | "PATTERN_DESCENDING_TRIANGLE"
+    | "PATTERN_SYMMETRICAL_TRIANGLE"
+    | "PATTERN_CUP_AND_HANDLE";
   name: string;
   confidence_pct: number;
   breakout_type: "BULLISH" | "BEARISH";
@@ -112,6 +118,9 @@ export interface DetectedPatternAPI {
   status: string;
   pivots: PatternPivot[];
   description: string;
+  historical_win_rate?: number;
+  volume_confirmed?: boolean;
+  divergence?: string;
   actionable_guidance?: string;
   actionableGuidance?: string;
 }
@@ -122,8 +131,13 @@ export interface ChartPatternData {
     | "PATTERN_DOUBLE_BOTTOM"
     | "PATTERN_DOUBLE_TOP"
     | "PATTERN_HEAD_AND_SHOULDERS"
+    | "PATTERN_INVERSE_HEAD_AND_SHOULDERS"
     | "PATTERN_BULL_FLAG"
-    | "PATTERN_ASCENDING_TRIANGLE";
+    | "PATTERN_BEAR_FLAG"
+    | "PATTERN_ASCENDING_TRIANGLE"
+    | "PATTERN_DESCENDING_TRIANGLE"
+    | "PATTERN_SYMMETRICAL_TRIANGLE"
+    | "PATTERN_CUP_AND_HANDLE";
   name: string;
   points: Point[];
   necklinePrice?: number;

@@ -84,13 +84,17 @@ class DatabaseMarketLoader:
             return None
 
     def load_live_buffer_from_redis(self, symbol: str) -> Optional[Dict[str, Any]]:
-        """Fetches current real-time tick cache from Redis."""
+        """Fetches current real-time tick cache from unified Redis hash & live key."""
         r = self.get_redis_client()
         if r is None:
             return None
         try:
             clean_sym = symbol.replace("-EQ", "").strip().upper()
-            raw = r.get(f"market:live:{clean_sym}")
+            raw = r.hget("nse:latest_prices", clean_sym)
+            if not raw:
+                raw = r.hget("nse:latest_prices", f"{clean_sym}-EQ")
+            if not raw:
+                raw = r.get(f"market:live:{clean_sym}")
             if raw:
                 return json.loads(raw)
         except Exception:
@@ -112,21 +116,33 @@ class DatabaseMarketLoader:
             if symbols:
                 clean_symbols = [s.replace("-EQ", "").strip().upper() for s in symbols]
                 query = """
-                SELECT symbol, date, open_price, high_price, low_price, close_price, 
+                SELECT symbol, date, open_price, high_price, low_price, close_price,
                        avg_price, volume, delivery_qty, delivery_pct, trades_count
-                FROM historical_stock_data
-                WHERE symbol = ANY($1)
+                FROM (
+                    SELECT symbol, date, open_price, high_price, low_price, close_price,
+                           avg_price, volume, delivery_qty, delivery_pct, trades_count,
+                           ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS rn
+                    FROM historical_stock_data
+                    WHERE symbol = ANY($1)
+                ) sub
+                WHERE rn <= $2
                 ORDER BY symbol, date ASC
                 """
-                rows = await conn.fetch(query, clean_symbols)
+                rows = await conn.fetch(query, clean_symbols, int(limit_per_symbol))
             else:
                 query = """
-                SELECT symbol, date, open_price, high_price, low_price, close_price, 
+                SELECT symbol, date, open_price, high_price, low_price, close_price,
                        avg_price, volume, delivery_qty, delivery_pct, trades_count
-                FROM historical_stock_data
+                FROM (
+                    SELECT symbol, date, open_price, high_price, low_price, close_price,
+                           avg_price, volume, delivery_qty, delivery_pct, trades_count,
+                           ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS rn
+                    FROM historical_stock_data
+                ) sub
+                WHERE rn <= $1
                 ORDER BY symbol, date ASC
                 """
-                rows = await conn.fetch(query)
+                rows = await conn.fetch(query, int(limit_per_symbol))
 
             if rows:
                 raw_df = pd.DataFrame([dict(r) for r in rows])
@@ -204,16 +220,28 @@ class DatabaseMarketLoader:
                 pass
         return dfs
 
-    def load_market_history(self, symbols: Optional[List[str]] = None) -> Dict[str, pd.DataFrame]:
+    def load_market_history(
+        self,
+        symbols: Optional[List[str]] = None,
+        source: Optional[str] = None,
+        limit_per_symbol: int = 4000
+    ) -> Dict[str, pd.DataFrame]:
         """
-        Unified Loader: Tries SQLite embedded SQL first, then PostgreSQL, then CSV cache.
+        Unified Loader: PostgreSQL is primary source of truth when reachable,
+        falling back to SQLite embedded SQL and local CSV cache.
         """
-        # 1. Try SQLite SQL storage
-        sqlite_dfs = self.load_from_sqlite(symbols)
-        if sqlite_dfs and len(sqlite_dfs) > 0:
-            return sqlite_dfs
+        pref = (source or os.environ.get("DATA_SOURCE_PRIORITY", "postgres")).strip().lower()
 
-        # 2. Try PostgreSQL
+        if pref == "sqlite":
+            sqlite_dfs = self.load_from_sqlite(symbols)
+            if sqlite_dfs:
+                return sqlite_dfs
+        elif pref == "csv":
+            csv_dfs = self.load_from_csv_cache(symbols)
+            if csv_dfs:
+                return csv_dfs
+
+        # 1. Try PostgreSQL first (primary source of truth)
         try:
             try:
                 loop = asyncio.get_running_loop()
@@ -221,15 +249,19 @@ class DatabaseMarketLoader:
                 loop = None
 
             if loop is None:
-                pg_dfs = asyncio.run(self.load_from_postgres_async(symbols))
+                pg_dfs = asyncio.run(self.load_from_postgres_async(symbols, limit_per_symbol=limit_per_symbol))
                 if pg_dfs and len(pg_dfs) > 0:
                     return pg_dfs
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug(f"PostgreSQL unavailable ({exc}); falling back to embedded SQLite.")
+
+        # 2. Fallback to embedded SQLite SQL storage
+        sqlite_dfs = self.load_from_sqlite(symbols)
+        if sqlite_dfs and len(sqlite_dfs) > 0:
+            return sqlite_dfs
 
         # 3. Fallback to CSV cache
-        csv_dfs = self.load_from_csv_cache(symbols)
-        return csv_dfs
+        return self.load_from_csv_cache(symbols)
 
 
     async def sync_bhavcopy_to_postgres(self) -> int:
@@ -248,24 +280,25 @@ class DatabaseMarketLoader:
 
         for fp in csv_files:
             sym = os.path.basename(fp).replace("-EQ.csv", "").replace(".csv", "").strip().upper()
+            ex = "BSE" if sym == "SENSEX" else "NSE"
             try:
                 df = pd.read_csv(fp)
-                for _, row in df.iterrows():
-                    date_val = str(row.get("Date", "")).strip()
-                    close_p = float(row.get("Close", 0.0))
-                    open_p = float(row.get("Open", close_p))
-                    high_p = float(row.get("High", close_p))
-                    low_p = float(row.get("Low", close_p))
-                    avg_p = float(row.get("AvgPrice", close_p))
-                    vol = int(float(row.get("Volume", 0)))
-                    deliv_qty = int(float(row.get("DelivQty", 0)))
-                    deliv_pct = float(row.get("DelivPct", 0.0))
-                    trades = int(float(row.get("Trades", 0)))
+                for row in df.itertuples(index=False):
+                    date_val = str(getattr(row, "Date", "")).strip()
+                    close_p = float(getattr(row, "Close", 0.0))
+                    open_p = float(getattr(row, "Open", close_p))
+                    high_p = float(getattr(row, "High", close_p))
+                    low_p = float(getattr(row, "Low", close_p))
+                    avg_p = float(getattr(row, "AvgPrice", close_p))
+                    vol = int(float(getattr(row, "Volume", 0)))
+                    deliv_qty = int(float(getattr(row, "DelivQty", 0)))
+                    deliv_pct = float(getattr(row, "DelivPct", 0.0))
+                    trades = int(float(getattr(row, "Trades", 0)))
 
                     if date_val and close_p > 0:
                         all_records.append({
                             "symbol": sym,
-                            "exchange": "NSE",
+                            "exchange": ex,
                             "date": date_val,
                             "open_price": open_p,
                             "high_price": high_p,

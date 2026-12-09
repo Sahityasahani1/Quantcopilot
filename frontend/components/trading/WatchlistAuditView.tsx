@@ -218,8 +218,11 @@ export const WatchlistAuditView: React.FC = () => {
     const sym = orderModalStock.symbol;
     const quote = orderModalStock.quote;
     const symClean = sym.replace("-EQ", "");
-    const fallbackPrice = indianTickers[symClean]?.price || indianTickers[sym]?.price || orderModalStock.audit?.spot_price || 2400.0;
-    const curPrice = quote?.price || fallbackPrice;
+    const curPrice = quote?.price || indianTickers[symClean]?.price || indianTickers[sym]?.price || orderModalStock.audit?.spot_price || 0;
+    if (curPrice <= 0) {
+      setOrderSuccess("Unavailable live quote; cannot compute valid order price.");
+      return;
+    }
 
     const newPos: PositionInput = {
       symbol: sym,

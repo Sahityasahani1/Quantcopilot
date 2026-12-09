@@ -8,19 +8,15 @@ import asyncio
 import time
 from typing import List, Dict, Any, Optional
 
-import sys, os
-base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-if base_path not in sys.path:
-    sys.path.append(base_path)
-
 try:
     from ml_service.finbert_sentiment import finbert_engine
-except Exception as e:
+except ImportError:
+    # The stateless gateway image intentionally ships without PyTorch/FinBERT.
     finbert_engine = None
 
 try:
     from ml_service.sebi_policy_tracker import sebi_policy_tracker
-except Exception as e:
+except ImportError:
     sebi_policy_tracker = None
 
 

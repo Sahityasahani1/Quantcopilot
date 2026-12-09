@@ -10,6 +10,7 @@ import {
   Position,
   PositionInput,
   OptionChainPayload,
+  OptionExpiryItem,
   MarketDepth,
   GNNContagionSignal,
   CustomerProfile,
@@ -17,7 +18,7 @@ import {
   CustomerAuthResponse,
   CustomerLivePortfolioResponse
 } from "../types";
-import { getApiBaseUrl } from "../lib/api";
+import { getApiBaseUrl, getWsBaseUrl } from "../lib/api";
 
 const PORTFOLIO_STORAGE_KEY = "quantcopilot_user_portfolio_positions_v1";
 const WATCHLIST_STORAGE_KEY = "quantcopilot_user_watchlist_v1";
@@ -36,8 +37,11 @@ interface PortfolioStoreState {
   selectedFnoSymbol: string;
   selectedSplitContract: string | null;
   fnoOptionChain: OptionChainPayload | null;
+  fnoExpiries: OptionExpiryItem[];
   fnoMarketDepth: MarketDepth | null;
   gnnContagionSignal: GNNContagionSignal | null;
+  isSimulatedFeed: boolean;
+  feedDataSource: string;
   isAddPositionOpen: boolean;
   isImportModalOpen: boolean;
   
@@ -56,6 +60,7 @@ interface PortfolioStoreState {
   setSelectedFnoSymbol: (symbol: string) => void;
   setSelectedSplitContract: (symbol: string | null) => void;
   setFnoOptionChain: (chain: OptionChainPayload | null) => void;
+  setFnoExpiries: (expiries: OptionExpiryItem[]) => void;
   setFnoMarketDepth: (depth: MarketDepth | null) => void;
   setGNNContagionSignal: (signal: GNNContagionSignal | null) => void;
   setIsAddPositionOpen: (open: boolean) => void;
@@ -75,9 +80,11 @@ interface PortfolioStoreState {
   updateGNNRisk: (payload: GNNRiskPayload) => void;
   updateTicker: (ticker: MarketTicker) => void;
   updateIndianTicker: (ticker: IndianMarketTicker) => void;
-  setIndianTickers: (tickers: IndianMarketTicker[]) => void;
+  setIndianTickers: (tickers: IndianMarketTicker[], isSimulated?: boolean, dataSource?: string) => void;
   fetchMarketData: () => Promise<void>;
+  fetchPortfolioSummary: () => Promise<void>;
   initLiveFeed: () => void;
+  fetchFnoExpiries: (symbol: string) => Promise<OptionExpiryItem[]>;
   fetchFnoChain: (symbol: string, expiry?: string) => Promise<void>;
   fetchFnoDepth: (symbol: string) => Promise<void>;
   fetchGnnSignals: () => Promise<void>;
@@ -90,33 +97,29 @@ interface PortfolioStoreState {
   fetchSavedPositionsFromBackend: () => Promise<void>;
 
   addPosition: (pos: PositionInput) => void;
+  applyOmsFill: (fill: {
+    symbol: string;
+    side: "BUY" | "SELL";
+    quantity: number;
+    price: number;
+    leverage?: number;
+  }) => void;
   deletePosition: (symbol: string) => void;
   clearPortfolio: () => void;
   importPortfolioPositions: (positions: PositionInput[]) => void;
 }
 
-const DEFAULT_INDIAN_TICKERS_DATA: Record<string, IndianMarketTicker> = {
-  "NIFTY 50": { token: "26000", symbol: "NIFTY 50", company_name: "Nifty 50 Index", sector: "Index", exchange: "NSE", price: 22231.80, prev_close: 22603.05, open_price: 22599.05, day_high: 22599.05, day_low: 22179.90, change_24h: -1.64, change_pts: -371.25, volume_24h: 184500200, high_24h: 22599.05, low_24h: 22179.90, bid: 22231.75, ask: 22231.85, latency_ms: 1.45, type: "INDEX", pe_ratio: 23.5, market_cap_cr: 0, fifty_two_week_high: 26277.35, fifty_two_week_low: 21700.0, timestamp: Date.now() },
-  "BANKNIFTY": { token: "26009", symbol: "BANKNIFTY", company_name: "Bank Nifty Index", sector: "Index", exchange: "NSE", price: 54515.05, prev_close: 55055.55, open_price: 55042.90, day_high: 55043.00, day_low: 54383.15, change_24h: -0.98, change_pts: -540.50, volume_24h: 94200150, high_24h: 55043.00, low_24h: 54383.15, bid: 54515.00, ask: 54515.10, latency_ms: 1.82, type: "INDEX", pe_ratio: 16.8, market_cap_cr: 0, fifty_two_week_high: 55490.0, fifty_two_week_low: 44300.0, timestamp: Date.now() },
-  "SENSEX": { token: "1", symbol: "SENSEX", company_name: "S&P BSE Sensex Index", sector: "Index", exchange: "BSE", price: 71593.24, prev_close: 72638.70, open_price: 72668.00, day_high: 72693.97, day_low: 71327.75, change_24h: -1.44, change_pts: -1045.46, volume_24h: 124500000, high_24h: 72693.97, low_24h: 71327.75, bid: 71593.20, ask: 71593.30, latency_ms: 1.50, type: "INDEX", pe_ratio: 24.2, market_cap_cr: 0, fifty_two_week_high: 85978.25, fifty_two_week_low: 71200.0, timestamp: Date.now() },
-  "RELIANCE": { token: "2885", symbol: "RELIANCE", company_name: "Reliance Industries Ltd", sector: "Energy", exchange: "NSE", price: 1178.00, prev_close: 1207.70, open_price: 1207.70, day_high: 1208.00, day_low: 1173.00, change_24h: -2.46, change_pts: -29.70, volume_24h: 13949326, high_24h: 1208.00, low_24h: 1173.00, bid: 1177.95, ask: 1178.05, latency_ms: 1.12, type: "EQUITY", pe_ratio: 28.4, market_cap_cr: 2018450, fifty_two_week_high: 1608.80, fifty_two_week_low: 1150.00, timestamp: Date.now() },
-  "TCS": { token: "11536", symbol: "TCS", company_name: "Tata Consultancy Services", sector: "IT Services", exchange: "NSE", price: 2076.00, prev_close: 2080.30, open_price: 2104.00, day_high: 2141.50, day_low: 2060.00, change_24h: -0.21, change_pts: -4.30, volume_24h: 4287064, high_24h: 2141.50, low_24h: 2060.00, bid: 2075.95, ask: 2076.05, latency_ms: 1.35, type: "EQUITY", pe_ratio: 31.2, market_cap_cr: 1524100, fifty_two_week_high: 4585.90, fifty_two_week_low: 2050.00, timestamp: Date.now() },
-  "HDFCBANK": { token: "1333", symbol: "HDFCBANK", company_name: "HDFC Bank Ltd", sector: "Banking", exchange: "NSE", price: 692.25, prev_close: 702.75, open_price: 705.80, day_high: 705.80, day_low: 690.50, change_24h: -1.49, change_pts: -10.50, volume_24h: 28450800, high_24h: 705.80, low_24h: 690.50, bid: 692.20, ask: 692.30, latency_ms: 1.62, type: "EQUITY", pe_ratio: 18.5, market_cap_cr: 1228900, fifty_two_week_high: 1794.00, fifty_two_week_low: 680.00, timestamp: Date.now() },
-  "INFY": { token: "1594", symbol: "INFY", company_name: "Infosys Ltd", sector: "IT Services", exchange: "NSE", price: 997.00, prev_close: 992.05, open_price: 992.90, day_high: 1012.65, day_low: 992.90, change_24h: 0.50, change_pts: 4.95, volume_24h: 12150900, high_24h: 1012.65, low_24h: 992.90, bid: 996.95, ask: 997.05, latency_ms: 1.28, type: "EQUITY", pe_ratio: 26.8, market_cap_cr: 765400, fifty_two_week_high: 1991.40, fifty_two_week_low: 980.00, timestamp: Date.now() },
-  "ICICIBANK": { token: "4963", symbol: "ICICIBANK", company_name: "ICICI Bank Ltd", sector: "Banking", exchange: "NSE", price: 1349.00, prev_close: 1357.50, open_price: 1357.00, day_high: 1360.80, day_low: 1340.00, change_24h: -0.63, change_pts: -8.50, volume_24h: 19450300, high_24h: 1360.80, low_24h: 1340.00, bid: 1348.95, ask: 1349.05, latency_ms: 1.41, type: "EQUITY", pe_ratio: 17.2, market_cap_cr: 827500, fifty_two_week_high: 1450.00, fifty_two_week_low: 930.00, timestamp: Date.now() },
-  "TATAMOTORS": { token: "3456", symbol: "TATAMOTORS", company_name: "Tata Motors Ltd", sector: "Automotive", exchange: "NSE", price: 273.00, prev_close: 283.00, open_price: 284.35, day_high: 284.35, day_low: 273.00, change_24h: -3.53, change_pts: -10.00, volume_24h: 16200500, high_24h: 284.35, low_24h: 273.00, bid: 272.95, ask: 273.05, latency_ms: 1.75, type: "EQUITY", pe_ratio: 10.4, market_cap_cr: 383200, fifty_two_week_high: 1179.00, fifty_two_week_low: 260.00, timestamp: Date.now() },
-  "SBIN": { token: "3045", symbol: "SBIN", company_name: "State Bank of India", sector: "Banking", exchange: "NSE", price: 940.00, prev_close: 954.00, open_price: 953.90, day_high: 953.90, day_low: 937.50, change_24h: -1.47, change_pts: -14.00, volume_24h: 21450600, high_24h: 953.90, low_24h: 937.50, bid: 939.90, ask: 940.10, latency_ms: 1.22, type: "EQUITY", pe_ratio: 11.2, market_cap_cr: 735800, fifty_two_week_high: 980.00, fifty_two_week_low: 543.20, timestamp: Date.now() },
-  "TATASTEEL": { token: "3499", symbol: "TATASTEEL", company_name: "Tata Steel Ltd", sector: "Metals", exchange: "NSE", price: 171.96, prev_close: 175.65, open_price: 176.00, day_high: 176.50, day_low: 170.80, change_24h: -2.10, change_pts: -3.69, volume_24h: 34890200, high_24h: 176.50, low_24h: 170.80, bid: 171.90, ask: 172.00, latency_ms: 1.18, type: "EQUITY", pe_ratio: 42.1, market_cap_cr: 197800, fifty_two_week_high: 184.60, fifty_two_week_low: 114.60, timestamp: Date.now() },
-  "BEL": { token: "383", symbol: "BEL", company_name: "Bharat Electronics Ltd", sector: "Defence", exchange: "NSE", price: 367.30, prev_close: 378.30, open_price: 378.00, day_high: 381.50, day_low: 366.00, change_24h: -2.91, change_pts: -11.00, volume_24h: 8900400, high_24h: 381.50, low_24h: 366.00, bid: 367.20, ask: 367.40, latency_ms: 1.25, type: "EQUITY", pe_ratio: 38.4, market_cap_cr: 298500, fifty_two_week_high: 440.00, fifty_two_week_low: 240.00, timestamp: Date.now() }
-};
-
+const DEFAULT_INDIAN_TICKERS_DATA: Record<string, IndianMarketTicker> = {};
 
 const calculatePortfolioMetrics = (
-  positions: Position[], 
+  positions: Position[],
   currentTickers: Record<string, IndianMarketTicker>,
-  customCash: number = 500000,
-  cumulativeRealized: number = 0
+  cashOrPrev: number | PortfolioSummary = 500000,
+  cumulativeRealized: number = 0,
+  prevSummary?: PortfolioSummary
 ): PortfolioSummary => {
+  const prevPortfolio = prevSummary ?? (typeof cashOrPrev === "object" ? cashOrPrev : undefined);
+  const customCash = typeof cashOrPrev === "number" ? cashOrPrev : 500000;
   let totalInvested = 0;
   let netExposure = 0;
   let grossExposure = 0;
@@ -156,18 +159,22 @@ const calculatePortfolioMetrics = (
   const dailyPct = prevDayPortfolioValue > 0 ? Number(((dailyPnl / prevDayPortfolioValue) * 100).toFixed(2)) : 0;
   
   const marginUsage = totalEquity > 0 ? Math.min(100, Math.max(0, Number(((grossExposure / (totalEquity * 4)) * 100).toFixed(1)))) : 0;
-  const var99 = Number((grossExposure * 0.028).toFixed(2));
 
   return {
     total_equity: totalEquity,
-    realized_pnl: finalRealized,
+    realized_pnl: typeof cashOrPrev === "object" ? cashOrPrev.realized_pnl : finalRealized,
     unrealized_pnl: Number(totalUnrealized.toFixed(2)),
     daily_pnl: dailyPnl,
     daily_pnl_percentage: dailyPct,
     net_exposure: Number(netExposure.toFixed(2)),
     margin_usage: marginUsage,
-    sharpe_ratio: 2.85,
-    var_99: var99,
+    sharpe_ratio: prevPortfolio?.sharpe_ratio ?? 0.0,
+    var_99: prevPortfolio?.var_99 ?? 0.0,
+    cvar_99: prevPortfolio?.cvar_99,
+    parametric_var_99: prevPortfolio?.parametric_var_99,
+    cornish_fisher_var_99: prevPortfolio?.cornish_fisher_var_99,
+    insufficient_history: prevPortfolio?.insufficient_history ?? (positions.length === 0),
+    data_source: prevPortfolio?.data_source,
     positions: positions.map(p => {
       const symClean = p.symbol.replace("-EQ", "");
       const marketTicker = currentTickers[symClean] || currentTickers[p.symbol];
@@ -293,8 +300,11 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   selectedFnoSymbol: "NIFTY 50",
   selectedSplitContract: null,
   fnoOptionChain: null,
+  fnoExpiries: [],
   fnoMarketDepth: null,
   gnnContagionSignal: null,
+  isSimulatedFeed: false,
+  feedDataSource: "initializing",
   isAddPositionOpen: false,
   isImportModalOpen: false,
   marketStatus: null,
@@ -312,28 +322,10 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   
   gnnRisk: {
     timestamp: new Date().toISOString(),
-    overall_system_risk: 0.28,
-    regime_classification: "HISTORICAL_RETURNS_CORRELATION_REGIME",
-    nodes: [
-      { node_id: "0", asset_name: "RELIANCE", company_name: "Reliance Industries Ltd", sector: "Energy", risk_score: 0.28, centrality: 0.92, systemic_contagion_factor: 0.72, features: [0.015, 1.25, 0.92, 0.95] },
-      { node_id: "1", asset_name: "TCS", company_name: "Tata Consultancy Services", sector: "IT Services", risk_score: 0.22, centrality: 0.85, systemic_contagion_factor: 0.58, features: [0.012, 1.10, 0.85, 0.88] },
-      { node_id: "2", asset_name: "HDFCBANK", company_name: "HDFC Bank Ltd", sector: "Banking", risk_score: 0.35, centrality: 0.94, systemic_contagion_factor: 0.81, features: [0.018, 1.42, 0.94, 0.91] },
-      { node_id: "3", asset_name: "INFY", company_name: "Infosys Ltd", sector: "IT Services", risk_score: 0.24, centrality: 0.82, systemic_contagion_factor: 0.60, features: [0.013, 1.15, 0.82, 0.85] },
-      { node_id: "4", asset_name: "ICICIBANK", company_name: "ICICI Bank Ltd", sector: "Banking", risk_score: 0.31, centrality: 0.89, systemic_contagion_factor: 0.76, features: [0.016, 1.35, 0.89, 0.89] },
-      { node_id: "5", asset_name: "TATAMOTORS", company_name: "Tata Motors Ltd", sector: "Automotive", risk_score: 0.42, centrality: 0.78, systemic_contagion_factor: 0.68, features: [0.022, 1.65, 0.78, 0.82] },
-      { node_id: "6", asset_name: "SBIN", company_name: "State Bank of India", sector: "Banking", risk_score: 0.38, centrality: 0.88, systemic_contagion_factor: 0.79, features: [0.019, 1.50, 0.88, 0.86] },
-      { node_id: "7", asset_name: "ITC", company_name: "ITC Ltd", sector: "FMCG", risk_score: 0.18, centrality: 0.71, systemic_contagion_factor: 0.45, features: [0.009, 0.88, 0.71, 0.78] }
-    ],
-    adjacency_matrix: [
-      [1.0, 0.65, 0.82, 0.58, 0.79, 0.52, 0.74, 0.48],
-      [0.65, 1.0, 0.61, 0.88, 0.59, 0.44, 0.55, 0.42],
-      [0.82, 0.61, 1.0, 0.55, 0.89, 0.58, 0.84, 0.51],
-      [0.58, 0.88, 0.55, 1.0, 0.54, 0.41, 0.50, 0.39],
-      [0.79, 0.59, 0.89, 0.54, 1.0, 0.55, 0.81, 0.49],
-      [0.52, 0.44, 0.58, 0.41, 0.55, 1.0, 0.62, 0.46],
-      [0.74, 0.55, 0.84, 0.50, 0.81, 0.62, 1.0, 0.53],
-      [0.48, 0.42, 0.51, 0.39, 0.49, 0.46, 0.53, 1.0]
-    ]
+    overall_system_risk: 0.0,
+    regime_classification: "INITIALIZING",
+    nodes: [],
+    adjacency_matrix: []
   },
   
   tickers: {},
@@ -346,6 +338,7 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   setSelectedFnoSymbol: (symbol: string) => set({ selectedFnoSymbol: symbol }),
   setSelectedSplitContract: (symbol: string | null) => set({ selectedSplitContract: symbol }),
   setFnoOptionChain: (chain: OptionChainPayload | null) => set({ fnoOptionChain: chain }),
+  setFnoExpiries: (expiries: OptionExpiryItem[]) => set({ fnoExpiries: expiries }),
   setFnoMarketDepth: (depth: MarketDepth | null) => set({ fnoMarketDepth: depth }),
   setGNNContagionSignal: (signal: GNNContagionSignal | null) => set({ gnnContagionSignal: signal }),
   setIsAddPositionOpen: (open: boolean) => set({ isAddPositionOpen: open }),
@@ -490,15 +483,17 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       const normalised = { ...ticker, symbol: symClean };
       const updatedMap = { ...state.indianTickers, [symClean]: normalised };
       const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
-      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, updatedMap, cash, state.portfolio.realized_pnl || 0);
+      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, updatedMap, cash, state.portfolio.realized_pnl || 0, state.portfolio);
       return { 
         indianTickers: updatedMap,
-        portfolio: updatedPortfolio
+        portfolio: updatedPortfolio,
+        isSimulatedFeed: Boolean(ticker.is_simulated ?? state.isSimulatedFeed),
+        feedDataSource: ticker.data_source || state.feedDataSource,
       };
     });
   },
   
-  setIndianTickers: (tickers: IndianMarketTicker[]) => {
+  setIndianTickers: (tickers: IndianMarketTicker[], isSimulated?: boolean, dataSource?: string) => {
     set((state) => {
       const map: Record<string, IndianMarketTicker> = {};
       tickers.forEach((t) => {
@@ -506,12 +501,36 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
         map[symClean] = { ...t, symbol: symClean };
       });
       const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
-      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, map, cash, state.portfolio.realized_pnl || 0);
+      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, map, cash, state.portfolio.realized_pnl || 0, state.portfolio);
       return { 
         indianTickers: map,
-        portfolio: updatedPortfolio
+        portfolio: updatedPortfolio,
+        isSimulatedFeed: isSimulated ?? tickers.some((t) => Boolean(t.is_simulated)),
+        feedDataSource: dataSource || state.feedDataSource,
       };
     });
+  },
+
+  fetchPortfolioSummary: async () => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/portfolio/summary`);
+      if (res.ok) {
+        const data: PortfolioSummary = await res.json();
+        set((state) => ({
+          portfolio: {
+            ...state.portfolio,
+            realized_pnl: data.realized_pnl,
+            sharpe_ratio: data.sharpe_ratio,
+            var_99: data.var_99,
+            cvar_99: data.cvar_99,
+            parametric_var_99: data.parametric_var_99,
+            cornish_fisher_var_99: data.cornish_fisher_var_99,
+            insufficient_history: data.insufficient_history,
+            data_source: data.data_source,
+          }
+        }));
+      }
+    } catch {}
   },
 
   fetchMarketData: async () => {
@@ -524,7 +543,7 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       if (res.ok) {
         const data = await res.json();
         if (data.tickers && Array.isArray(data.tickers)) {
-          get().setIndianTickers(data.tickers);
+          get().setIndianTickers(data.tickers, Boolean(data.is_simulated), data.data_source);
         }
         if (data.market_status) {
           get().setMarketStatus(data.market_status);
@@ -539,9 +558,8 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       return;
     }
 
-    const wsUrl = getApiBaseUrl().replace(/^http/, "ws") + "/ws/live-feed";
-    
     try {
+      const wsUrl = `${getWsBaseUrl()}/ws/live-feed`;
       liveFeedSocket = new WebSocket(wsUrl);
 
       liveFeedSocket.onopen = () => {
@@ -552,8 +570,12 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === "INITIAL_SNAPSHOT" && Array.isArray(msg.tickers)) {
-            get().setIndianTickers(msg.tickers);
+            get().setIndianTickers(msg.tickers, Boolean(msg.is_simulated), msg.data_source);
           } else if (msg.type === "TICK" || msg.event === "TICK") {
+            const mStatus = get().marketStatus;
+            if (mStatus && !mStatus.is_market_open) {
+              return;
+            }
             const tickData = msg.ticker || msg.data;
             if (tickData) {
               get().updateIndianTicker(tickData);
@@ -583,11 +605,23 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
     }
   },
 
+  fetchFnoExpiries: async (symbol: string) => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/fno/expiries/${encodeURIComponent(symbol)}`);
+      if (res.ok) {
+        const data = await res.json();
+        const exps: OptionExpiryItem[] = Array.isArray(data.expiries) ? data.expiries : [];
+        get().setFnoExpiries(exps);
+        return exps;
+      }
+    } catch {}
+    return [];
+  },
+
   fetchFnoChain: async (symbol: string, expiry?: string) => {
     try {
-      const baseUrl = getApiBaseUrl();
-      const query = expiry ? `?expiry=${encodeURIComponent(expiry)}` : "";
-      const res = await fetch(`${baseUrl}/api/v1/fno/option-chain/${encodeURIComponent(symbol)}${query}`);
+      const qs = expiry ? `?expiry=${encodeURIComponent(expiry)}` : "";
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/fno/chain/${encodeURIComponent(symbol)}${qs}`);
       if (res.ok) {
         const data = await res.json();
         set({ fnoOptionChain: data });
@@ -609,7 +643,7 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   fetchGnnSignals: async () => {
     try {
       const baseUrl = getApiBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/fno/gnn-contagion-signals`);
+      const res = await fetch(`${baseUrl}/api/v1/fno/gnn-signals`);
       if (res.ok) {
         const data = await res.json();
         set({ gnnContagionSignal: data });
@@ -734,6 +768,72 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
     });
   },
 
+  applyOmsFill: (fill) => {
+    set((state) => {
+      const sym = fill.symbol.replace("-EQ", "").toUpperCase();
+      const ticker = state.indianTickers[sym] || state.indianTickers[fill.symbol];
+      const markPrice = ticker ? ticker.price : fill.price;
+      const leverage = fill.leverage || 1.0;
+      const qty = Math.abs(fill.quantity);
+      if (qty <= 0) return state;
+
+      const existing = state.portfolio.positions.find((p) => p.symbol === sym);
+      const existingSigned = existing
+        ? existing.side === "LONG"
+          ? existing.quantity
+          : -existing.quantity
+        : 0;
+      const fillSigned = fill.side === "BUY" ? qty : -qty;
+      const nextSigned = existingSigned + fillSigned;
+      const opposite = Boolean(existing) && existingSigned !== 0 && fillSigned * existingSigned < 0;
+
+      let realized = existing?.realized_pnl ?? 0;
+      if (existing && opposite) {
+        const closedQty = Math.min(Math.abs(existingSigned), Math.abs(fillSigned));
+        const direction = existingSigned > 0 ? 1 : -1;
+        realized += (fill.price - existing.entry_price) * closedQty * direction * leverage;
+      }
+
+      const positions = state.portfolio.positions.filter((p) => p.symbol !== sym);
+
+      if (Math.abs(nextSigned) > 1e-9) {
+        let entry = fill.price;
+        if (existing) {
+          if (!opposite) {
+            entry =
+              (existing.entry_price * Math.abs(existingSigned) + fill.price * Math.abs(fillSigned)) /
+              (Math.abs(existingSigned) + Math.abs(fillSigned));
+          } else if (Math.abs(fillSigned) < Math.abs(existingSigned)) {
+            entry = existing.entry_price;
+          }
+        }
+        const mult = nextSigned > 0 ? 1 : -1;
+        const unrealized = (markPrice - entry) * Math.abs(nextSigned) * mult * leverage;
+        positions.unshift({
+          symbol: sym,
+          quantity: Math.abs(nextSigned),
+          entry_price: Number(entry.toFixed(2)),
+          current_price: markPrice,
+          unrealized_pnl: Number(unrealized.toFixed(2)),
+          realized_pnl: Number(realized.toFixed(2)),
+          side: nextSigned > 0 ? "LONG" : "SHORT",
+          leverage,
+        });
+      }
+
+      savePositions(positions);
+      const summary = calculatePortfolioMetrics(positions, state.indianTickers, state.portfolio);
+      return {
+        portfolio: {
+          ...summary,
+          realized_pnl: Number(
+            positions.reduce((sum, p) => sum + (p.realized_pnl || 0), 0).toFixed(2),
+          ),
+        },
+      };
+    });
+  },
+
   deletePosition: (symbol: string) => {
     const custId = get().currentCustomer?.customer_id;
     const cleanSym = symbol.trim().toUpperCase().replace("-EQ", "");
@@ -765,7 +865,6 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       };
     });
   },
-
   clearPortfolio: () => {
     const custId = get().currentCustomer?.customer_id;
     savePositions([], custId);

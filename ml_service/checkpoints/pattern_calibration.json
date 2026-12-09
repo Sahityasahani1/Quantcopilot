@@ -1,0 +1,72 @@
+{
+  "PATTERN_DOUBLE_BOTTOM": {
+    "sample_count": 2473,
+    "historical_win_rate": 78.12,
+    "avg_20d_favorable_return_pct": 1.57,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_DOUBLE_TOP": {
+    "sample_count": 1808,
+    "historical_win_rate": 68.03,
+    "avg_20d_favorable_return_pct": -1.55,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_BEAR_FLAG": {
+    "sample_count": 173,
+    "historical_win_rate": 34.68,
+    "avg_20d_favorable_return_pct": -2.25,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_SYMMETRICAL_TRIANGLE": {
+    "sample_count": 734,
+    "historical_win_rate": 59.95,
+    "avg_20d_favorable_return_pct": 0.15,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_HEAD_AND_SHOULDERS": {
+    "sample_count": 866,
+    "historical_win_rate": 59.7,
+    "avg_20d_favorable_return_pct": -1.72,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_DESCENDING_TRIANGLE": {
+    "sample_count": 410,
+    "historical_win_rate": 54.15,
+    "avg_20d_favorable_return_pct": -2.05,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_INVERSE_HEAD_AND_SHOULDERS": {
+    "sample_count": 1065,
+    "historical_win_rate": 69.2,
+    "avg_20d_favorable_return_pct": 1.09,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_BULL_FLAG": {
+    "sample_count": 219,
+    "historical_win_rate": 42.47,
+    "avg_20d_favorable_return_pct": 0.73,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_ASCENDING_TRIANGLE": {
+    "sample_count": 521,
+    "historical_win_rate": 61.23,
+    "avg_20d_favorable_return_pct": 0.87,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  },
+  "PATTERN_CUP_AND_HANDLE": {
+    "sample_count": 161,
+    "historical_win_rate": 58.39,
+    "avg_20d_favorable_return_pct": 1.76,
+    "horizon_bars": 20,
+    "calibrated_at": "2026-12-08T05:16:39Z"
+  }
+}
