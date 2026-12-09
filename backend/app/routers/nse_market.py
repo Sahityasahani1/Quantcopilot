@@ -11,7 +11,9 @@ import pandas as pd
 import numpy as np
 import requests
 
+from app.config import settings
 from app.database import get_redis_client, get_pg_pool
+from app.services.nse_calendar import nse_calendar, IST_OFFSET
 from app.services.yahoo_direct_db import yahoo_db_engine, resolve_yahoo_symbol
 from app.schemas import (
     IndianMarketPayloadSchema, 
@@ -163,93 +165,90 @@ except Exception:
     IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 def get_indian_market_status() -> MarketStatusSchema:
-    """Computes real-time Indian Stock Market session lifecycle according to NSE/BSE rules."""
-    now_ist = datetime.now(IST_TZ)
-    weekday = now_ist.weekday()  # 0 = Monday, 6 = Sunday
+    """Computes real-time Indian Stock Market session lifecycle using official NSE calendar & holidays."""
+    now_ist = datetime.now(IST_OFFSET)
+    today = now_ist.date()
     current_time = now_ist.time()
+    cal_status = nse_calendar.get_session_status(now_ist)
 
-    is_trading_day = weekday < 5  # Mon-Fri
-    
     pre_open_start = dtime(9, 0)
     market_open = dtime(9, 15)
     market_close = dtime(15, 30)
     post_close_end = dtime(16, 0)
 
     time_str = now_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
-    
-    if not is_trading_day:
-        days_ahead = (7 - weekday) % 7
-        if days_ahead == 0:
-            days_ahead = 1
-        next_open_dt = datetime.combine(now_ist.date() + timedelta(days=days_ahead), market_open, tzinfo=IST_TZ)
+    status_code = str(cal_status["status"])
+    holiday_name = nse_calendar.get_holiday_name(today)
+
+    if status_code == "WEEKEND" or status_code == "HOLIDAY" or not nse_calendar.is_trading_day(today):
+        next_open_day = nse_calendar.next_trading_day(today)
+        next_open_dt = datetime.combine(next_open_day, market_open, tzinfo=IST_OFFSET)
         secs = int((next_open_dt - now_ist).total_seconds())
+        phase = "EXCHANGE_HOLIDAY" if holiday_name else "WEEKEND_CLOSED"
         return MarketStatusSchema(
-            status="WEEKEND",
-            message="Market closed for the weekend. Showing official NSE/BSE closing prices.",
+            status="HOLIDAY" if holiday_name else "WEEKEND",
+            message=str(cal_status["description"]),
             current_time_ist=time_str,
             next_session_time_ist=next_open_dt.strftime("%a, %d %b %I:%M %p IST"),
             is_trading_day=False,
             is_market_open=False,
-            session_phase="WEEKEND_CLOSED",
-            seconds_to_next_session=max(0, secs)
+            session_phase=phase,
+            seconds_to_next_session=max(0, secs),
         )
 
     if pre_open_start <= current_time < market_open:
-        next_open_dt = datetime.combine(now_ist.date(), market_open, tzinfo=IST_TZ)
+        next_open_dt = datetime.combine(today, market_open, tzinfo=IST_OFFSET)
         secs = int((next_open_dt - now_ist).total_seconds())
         return MarketStatusSchema(
             status="PRE_OPEN",
-            message="Pre-open price discovery & order collection session active.",
+            message=str(cal_status["description"]),
             current_time_ist=time_str,
             next_session_time_ist="09:15 AM IST (Regular Trading)",
             is_trading_day=True,
             is_market_open=False,
             session_phase="PRE_OPEN_DISCOVERY",
-            seconds_to_next_session=max(0, secs)
+            seconds_to_next_session=max(0, secs),
         )
     elif market_open <= current_time < market_close:
-        close_dt = datetime.combine(now_ist.date(), market_close, tzinfo=IST_TZ)
+        close_dt = datetime.combine(today, market_close, tzinfo=IST_OFFSET)
         secs = int((close_dt - now_ist).total_seconds())
         return MarketStatusSchema(
             status="OPEN",
-            message="Regular continuous trading session active (09:15 - 15:30 IST).",
+            message=str(cal_status["description"]),
             current_time_ist=time_str,
             next_session_time_ist="03:30 PM IST (Market Close)",
             is_trading_day=True,
             is_market_open=True,
             session_phase="REGULAR_LIVE",
-            seconds_to_next_session=max(0, secs)
+            seconds_to_next_session=max(0, secs),
         )
     elif market_close <= current_time < post_close_end:
-        days_ahead = 1 if weekday < 4 else (7 - weekday)
-        next_open_dt = datetime.combine(now_ist.date() + timedelta(days=days_ahead), market_open, tzinfo=IST_TZ)
+        next_open_day = nse_calendar.next_trading_day(today)
+        next_open_dt = datetime.combine(next_open_day, market_open, tzinfo=IST_OFFSET)
         secs = int((next_open_dt - now_ist).total_seconds())
         return MarketStatusSchema(
             status="POST_CLOSE",
-            message="Post-market closing session & price calculation.",
+            message="Post-market closing session & settlement price calculation.",
             current_time_ist=time_str,
             next_session_time_ist=next_open_dt.strftime("%a, %d %b %I:%M %p IST"),
             is_trading_day=True,
             is_market_open=False,
             session_phase="POST_MARKET",
-            seconds_to_next_session=max(0, secs)
+            seconds_to_next_session=max(0, secs),
         )
     else:
-        if current_time < pre_open_start:
-            next_open_dt = datetime.combine(now_ist.date(), market_open, tzinfo=IST_TZ)
-        else:
-            days_ahead = 1 if weekday < 4 else (7 - weekday)
-            next_open_dt = datetime.combine(now_ist.date() + timedelta(days=days_ahead), market_open, tzinfo=IST_TZ)
+        next_open_day = today if current_time < pre_open_start else nse_calendar.next_trading_day(today)
+        next_open_dt = datetime.combine(next_open_day, market_open, tzinfo=IST_OFFSET)
         secs = int((next_open_dt - now_ist).total_seconds())
         return MarketStatusSchema(
             status="CLOSED",
-            message="Market is closed. After Market Orders (AMO) accepted. Showing Last Traded Price (LTP).",
+            message="Market is closed. Showing Last Traded / Official Closing Price (LTP).",
             current_time_ist=time_str,
             next_session_time_ist=next_open_dt.strftime("%a, %d %b %I:%M %p IST"),
             is_trading_day=True,
             is_market_open=False,
             session_phase="AFTER_MARKET_AMO",
-            seconds_to_next_session=max(0, secs)
+            seconds_to_next_session=max(0, secs),
         )
 
 
@@ -262,30 +261,98 @@ async def get_market_status_endpoint() -> MarketStatusSchema:
 @router.get("/tickers", response_model=IndianMarketPayloadSchema)
 async def get_indian_market_tickers(
     exchange: Optional[str] = Query(None, description="Filter by exchange: NSE or BSE"),
-    redis_client: aioredis.Redis = Depends(get_redis_client)
+    redis_client: aioredis.Redis = Depends(get_redis_client),
 ) -> IndianMarketPayloadSchema:
-    """Returns authentic market tickers along with live market session timing status."""
-    tickers = list(DEFAULT_INDIAN_TICKERS)
-    
+    """Returns authentic market tickers from Redis live cache or verified CSV closes; fails explicitly under DATA_STRICT_MODE."""
+    tickers: List[IndianMarketTickerSchema] = []
+    data_source = "redis_live"
+    is_simulated = False
+    now_ms = int(time.time() * 1000)
+
     if redis_client is not None:
         try:
             cached_prices = await redis_client.hgetall("nse:latest_prices")
             if cached_prices:
-                updated_tickers = []
-                for symbol_name, tick_str in cached_prices.items():
+                for _, tick_str in cached_prices.items():
                     data = json.loads(tick_str)
-                    updated_tickers.append(IndianMarketTickerSchema(**data))
-                if updated_tickers:
-                    tickers = updated_tickers
+                    ts_val = int(data.get("timestamp", now_ms))
+                    data["data_staleness_ms"] = max(0, now_ms - ts_val)
+                    data.setdefault("data_source", "redis_live")
+                    data.setdefault("is_simulated", False)
+                    tickers.append(IndianMarketTickerSchema(**data))
         except Exception:
             pass
+
+    if not tickers:
+        from app.routers.websocket import manager
+        if manager.live_state:
+            for _, data in manager.live_state.items():
+                d = dict(data)
+                ts_val = int(d.get("timestamp", now_ms))
+                d["data_staleness_ms"] = max(0, now_ms - ts_val)
+                d.setdefault("data_source", "ws_live_state")
+                d.setdefault("is_simulated", False)
+                tickers.append(IndianMarketTickerSchema(**d))
+            data_source = "ws_live_state"
+
+    if not tickers:
+        if settings.DATA_STRICT_MODE:
+            raise HTTPException(
+                status_code=503,
+                detail="Live NSE/BSE tick cache unavailable in DATA_STRICT_MODE.",
+            )
+        # Non-strict fallback: hydrate from verified local historical close CSVs or labeled reference table
+        meta_by_sym = {t.symbol.replace("-EQ", ""): t for t in DEFAULT_INDIAN_TICKERS}
+        csv_hydrated: List[IndianMarketTickerSchema] = []
+        for sym, meta in meta_by_sym.items():
+            for cand in (f"{sym}-EQ.csv", f"{sym}.csv", f"macro/{sym.replace(' 50', '')}.csv"):
+                fp = os.path.join(DATA_CACHE_DIR, cand)
+                if os.path.exists(fp):
+                    try:
+                        df = pd.read_csv(fp).tail(2)
+                        if len(df) >= 2:
+                            last_c = float(df.iloc[-1]["Close"])
+                            prev_c = float(df.iloc[-2]["Close"])
+                            chg_pts = round(last_c - prev_c, 2)
+                            chg_pct = round((chg_pts / prev_c) * 100.0, 2) if prev_c > 0 else 0.0
+                            csv_hydrated.append(
+                                meta.model_copy(
+                                    update={
+                                        "price": round(last_c, 2),
+                                        "prev_close": round(prev_c, 2),
+                                        "open_price": round(float(df.iloc[-1].get("Open", last_c)), 2),
+                                        "day_high": round(float(df.iloc[-1].get("High", last_c)), 2),
+                                        "day_low": round(float(df.iloc[-1].get("Low", last_c)), 2),
+                                        "volume_24h": int(df.iloc[-1].get("Volume", 0)),
+                                        "change_pts": chg_pts,
+                                        "change_24h": chg_pct,
+                                        "is_simulated": True,
+                                        "data_source": "historical_csv_close",
+                                        "data_staleness_ms": 0,
+                                        "timestamp": now_ms,
+                                    }
+                                )
+                            )
+                            break
+                    except Exception:
+                        pass
+        if csv_hydrated:
+            tickers = csv_hydrated
+            data_source = "historical_csv_close"
+            is_simulated = True
+        else:
+            tickers = [
+                t.model_copy(update={"is_simulated": True, "data_source": "non_prod_reference", "data_staleness_ms": 0})
+                for t in DEFAULT_INDIAN_TICKERS
+            ]
+            data_source = "non_prod_reference"
+            is_simulated = True
 
     if exchange:
         ex = exchange.upper()
         if ex == "BSE":
-            tickers = [t for t in tickers if t.symbol == "SENSEX" or "BSE" in (t.company_name or "")]
-            if not tickers:
-                tickers = list(DEFAULT_INDIAN_TICKERS)
+            bse_filtered = [t for t in tickers if t.symbol == "SENSEX" or (t.exchange or "").upper() == "BSE"]
+            tickers = bse_filtered or tickers
         elif ex == "NSE":
             tickers = [t for t in tickers if t.symbol != "SENSEX"]
 
@@ -293,10 +360,12 @@ async def get_indian_market_tickers(
 
     return IndianMarketPayloadSchema(
         exchange=f"{exchange.upper() if exchange else 'NSE / BSE'} INDIA",
-        timestamp=datetime.now(IST_TZ).isoformat(),
+        timestamp=datetime.now(IST_OFFSET).isoformat(),
         latency_avg_ms=avg_latency,
         market_status=get_indian_market_status(),
-        tickers=tickers
+        is_simulated=is_simulated or any(bool(t.is_simulated) for t in tickers),
+        data_source=data_source,
+        tickers=tickers,
     )
 
 
@@ -318,25 +387,27 @@ async def search_indian_stocks(
     if pg_pool is not None:
         try:
             async with pg_pool.acquire() as conn:
-                where_clause = "(UPPER(symbol) LIKE $1 OR UPPER(company_name) LIKE $1 OR isin LIKE $1 OR scrip_code LIKE $1)"
-                params = [f"%{clean_q}%"]
-                
-                if exchange and exchange.upper() in ["NSE", "BSE"]:
-                    where_clause += " AND exchange = $2"
-                    params.append(exchange.upper())
-                
-                sql = f"""
-                    SELECT symbol, exchange, company_name, sector, scrip_code, isin 
-                    FROM securities_master 
-                    WHERE {where_clause}
-                    ORDER BY 
-                        CASE WHEN UPPER(symbol) = '{clean_q}' THEN 1 
-                             WHEN UPPER(symbol) LIKE '{clean_q}%' THEN 2 
+                exch_filter = exchange.upper() if exchange and exchange.upper() in ["NSE", "BSE"] else None
+                sql = """
+                    SELECT symbol, exchange, company_name, sector, scrip_code, isin
+                    FROM securities_master
+                    WHERE (UPPER(symbol) LIKE $1 OR UPPER(company_name) LIKE $1 OR isin LIKE $1 OR scrip_code LIKE $1)
+                      AND ($2::text IS NULL OR exchange = $2)
+                    ORDER BY
+                        CASE WHEN UPPER(symbol) = $3 THEN 1
+                             WHEN UPPER(symbol) LIKE $4 THEN 2
                              ELSE 3 END,
                         market_cap_cr DESC
-                    LIMIT {limit};
+                    LIMIT $5;
                 """
-                rows = await conn.fetch(sql, *params)
+                rows = await conn.fetch(
+                    sql,
+                    f"%{clean_q}%",
+                    exch_filter,
+                    clean_q,
+                    f"{clean_q}%",
+                    int(limit),
+                )
                 for r in rows:
                     sym = r["symbol"]
                     ex = r["exchange"]
@@ -396,34 +467,27 @@ async def list_securities_catalog(
     if pg_pool is not None:
         try:
             async with pg_pool.acquire() as conn:
-                conditions = ["is_active = TRUE"]
-                params = []
-                param_idx = 1
+                exch_filter = exchange.upper() if exchange and exchange.upper() in ["NSE", "BSE"] else None
+                sector_filter = sector if sector and sector.upper() != "ALL" else None
 
-                if exchange and exchange.upper() in ["NSE", "BSE"]:
-                    conditions.append(f"exchange = ${param_idx}")
-                    params.append(exchange.upper())
-                    param_idx += 1
+                count_sql = """
+                    SELECT COUNT(*) FROM securities_master
+                    WHERE is_active = TRUE
+                      AND ($1::text IS NULL OR exchange = $1)
+                      AND ($2::text IS NULL OR sector = $2);
+                """
+                total = await conn.fetchval(count_sql, exch_filter, sector_filter)
 
-                if sector and sector.upper() != "ALL":
-                    conditions.append(f"sector = ${param_idx}")
-                    params.append(sector)
-                    param_idx += 1
-
-                where_sql = " WHERE " + " AND ".join(conditions)
-                
-                # Count
-                total = await conn.fetchval(f"SELECT COUNT(*) FROM securities_master {where_sql}", *params)
-                
-                # Query page
-                query_sql = f"""
+                query_sql = """
                     SELECT symbol, exchange, scrip_code, isin, company_name, sector, industry, is_active, market_cap_cr
                     FROM securities_master
-                    {where_sql}
+                    WHERE is_active = TRUE
+                      AND ($1::text IS NULL OR exchange = $1)
+                      AND ($2::text IS NULL OR sector = $2)
                     ORDER BY market_cap_cr DESC, symbol ASC
-                    LIMIT {page_size} OFFSET {offset};
+                    LIMIT $3 OFFSET $4;
                 """
-                rows = await conn.fetch(query_sql, *params)
+                rows = await conn.fetch(query_sql, exch_filter, sector_filter, int(page_size), int(offset))
                 for r in rows:
                     items.append(
                         SecurityMasterSchema(
@@ -605,64 +669,78 @@ async def get_historical_candles(
                 except Exception:
                     continue
 
-    # 4. Realistic synthetic fallback if network is completely disconnected
+    # 4. Verified local adjusted CSV cache (zero synthetic random fallback)
     if not candles:
-        base_price = 1000.0
-        for t in DEFAULT_INDIAN_TICKERS:
-            if t.symbol.replace("-EQ", "") == clean_sym:
-                base_price = t.price
-                break
-        
-        dates = pd.date_range(end=pd.Timestamp.now(), periods=180, freq="B")
-        curr = base_price * 0.8
-        for d in dates:
-            change = float(pd.Series([np.random.normal(0.0005, 0.015)]).values[0])
-            open_p = curr
-            close_p = curr * (1 + change)
-            high_p = max(open_p, close_p) * (1 + abs(float(np.random.normal(0, 0.005))))
-            low_p = min(open_p, close_p) * (1 - abs(float(np.random.normal(0, 0.005))))
-            curr = close_p
-            candles.append(
-                HistoricalCandleSchema(
-                    symbol=clean_sym,
-                    exchange=ex,
-                    date=d.strftime("%Y-%m-%d"),
-                    open_price=round(open_p, 2),
-                    high_price=round(high_p, 2),
-                    low_price=round(low_p, 2),
-                    close_price=round(close_p, 2),
-                    volume=int(np.random.randint(500000, 15000000)),
-                    pct_change=round(change * 100, 2)
-                )
-            )
+        csv_candidates = [
+            os.path.join(DATA_CACHE_DIR, f"{clean_sym}-EQ.csv"),
+            os.path.join(DATA_CACHE_DIR, f"{clean_sym}.csv"),
+            os.path.join(DATA_CACHE_DIR, "macro", f"{clean_sym.replace(' 50', '')}.csv"),
+        ]
+        for csv_path in csv_candidates:
+            if os.path.exists(csv_path):
+                try:
+                    df_csv = pd.read_csv(csv_path)
+                    if "Date" in df_csv.columns and "Close" in df_csv.columns:
+                        tail_n = {"1mo": 25, "3mo": 70, "6mo": 130, "1y": 255, "2y": 510, "5y": 1265}.get(period, 255)
+                        df_csv = df_csv.tail(tail_n)
+                        prev_c = None
+                        for _, row in df_csv.iterrows():
+                            c_p = float(row["Close"])
+                            o_p = float(row.get("Open", c_p))
+                            h_p = float(row.get("High", c_p))
+                            l_p = float(row.get("Low", c_p))
+                            vol = int(row.get("Volume", 0))
+                            pct = round(((c_p - prev_c) / prev_c) * 100.0, 2) if prev_c and prev_c > 0 else 0.0
+                            prev_c = c_p
+                            candles.append(
+                                HistoricalCandleSchema(
+                                    symbol=clean_sym,
+                                    exchange=ex,
+                                    date=str(row["Date"])[:10],
+                                    open_price=round(o_p, 2),
+                                    high_price=round(h_p, 2),
+                                    low_price=round(l_p, 2),
+                                    close_price=round(c_p, 2),
+                                    volume=vol,
+                                    pct_change=pct,
+                                )
+                            )
+                        if candles:
+                            break
+                except Exception as exc:
+                    logging.warning(f"Local CSV read failed for {clean_sym}: {exc}")
 
-    # Update or append today's candle based on live market quote
+    if not candles:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Authentic OHLCV history unavailable for {clean_sym} ({ex}).",
+        )
+
+    # Update or append today's candle strictly from live broker/WS feed state (never synthetic static prices)
     if candles:
         try:
-            today_str = datetime.now().strftime("%Y-%m-%d")
-            from app.routers.websocket import BASE_PRICES, manager
+            today_str = datetime.now(IST_OFFSET).strftime("%Y-%m-%d")
+            from app.routers.websocket import manager
             live_info = manager.live_state.get(clean_sym) or manager.live_state.get(clean_sym.replace("-EQ", ""))
-            if not live_info and clean_sym in BASE_PRICES:
-                live_info = BASE_PRICES[clean_sym]
-            
-            if live_info:
+            if live_info and not live_info.get("is_simulated", False):
                 curr_price = float(live_info["price"])
                 curr_high = float(live_info.get("day_high", curr_price))
                 curr_low = float(live_info.get("day_low", curr_price))
-                curr_vol = int(live_info.get("volume_24h", 250000))
-                
+                curr_vol = int(live_info.get("volume_24h", 0))
                 if candles[-1].date < today_str:
-                    candles.append(HistoricalCandleSchema(
-                        symbol=clean_sym,
-                        exchange=ex,
-                        date=today_str,
-                        open_price=round(curr_price * 0.998, 2),
-                        high_price=curr_high,
-                        low_price=curr_low,
-                        close_price=curr_price,
-                        volume=curr_vol,
-                        pct_change=round(float(live_info.get("change_24h", 0.0)), 2)
-                    ))
+                    candles.append(
+                        HistoricalCandleSchema(
+                            symbol=clean_sym,
+                            exchange=ex,
+                            date=today_str,
+                            open_price=round(float(live_info.get("open_price", curr_price)), 2),
+                            high_price=curr_high,
+                            low_price=curr_low,
+                            close_price=curr_price,
+                            volume=curr_vol,
+                            pct_change=round(float(live_info.get("change_24h", 0.0)), 2),
+                        )
+                    )
                 elif candles[-1].date == today_str:
                     candles[-1].close_price = curr_price
                     candles[-1].high_price = max(candles[-1].high_price, curr_high, curr_price)
@@ -767,7 +845,7 @@ async def trigger_direct_yahoo_database_sync(
 
 
 async def _sync_exchange_master_worker(pg_pool):
-    """Background task to sync active listed symbols from official NSE EQUITY_L.csv into PostgreSQL."""
+    """Background task to sync active listed symbols from official NSE EQUITY_L.csv and BSE into PostgreSQL."""
     if pg_pool is None:
         return
     try:
@@ -776,7 +854,6 @@ async def _sync_exchange_master_worker(pg_pool):
         if res.status_code == 200:
             df = pd.read_csv(io.StringIO(res.text))
             df = df[df["SERIES"] == "EQ"].copy()
-            
             records = []
             for _, row in df.iterrows():
                 sym = str(row.get("SYMBOL", "")).strip()
@@ -784,7 +861,6 @@ async def _sync_exchange_master_worker(pg_pool):
                 isin = str(row.get("ISIN NUMBER", "")).strip()
                 if sym:
                     records.append((sym, "NSE", name, "Equities", isin, True))
-            
             if records:
                 async with pg_pool.acquire() as conn:
                     await conn.executemany(
@@ -794,27 +870,70 @@ async def _sync_exchange_master_worker(pg_pool):
                         ON CONFLICT (symbol, exchange) DO UPDATE
                         SET company_name = EXCLUDED.company_name, isin = EXCLUDED.isin, is_active = EXCLUDED.is_active
                         """,
-                        records
+                        records,
                     )
                 logging.info(f"Successfully synced {len(records)} NSE equities into securities_master DB.")
     except Exception as e:
         logging.warning(f"Error during NSE master sync: {e}")
 
+    try:
+        bse_res = requests.get(BSE_COMPANIES_URL, headers=HTTP_HEADERS, timeout=15)
+        if bse_res.status_code == 200 and "," in bse_res.text:
+            bdf = pd.read_csv(io.StringIO(bse_res.text))
+            bse_records = []
+            sym_col = next((c for c in bdf.columns if "security id" in c.lower() or "symbol" in c.lower()), None)
+            code_col = next((c for c in bdf.columns if "security code" in c.lower() or "scrip" in c.lower()), None)
+            name_col = next((c for c in bdf.columns if "security name" in c.lower() or "company" in c.lower()), None)
+            isin_col = next((c for c in bdf.columns if "isin" in c.lower()), None)
+            if sym_col:
+                for _, row in bdf.iterrows():
+                    sym = str(row.get(sym_col, "")).strip().upper()
+                    if not sym or sym == "NAN":
+                        continue
+                    code = str(row.get(code_col, "")).strip() if code_col else None
+                    name = str(row.get(name_col, sym)).strip() if name_col else sym
+                    isin = str(row.get(isin_col, "")).strip() if isin_col else None
+                    bse_records.append((sym, "BSE", code, name, "Equities", isin, True))
+            if bse_records:
+                async with pg_pool.acquire() as conn:
+                    await conn.executemany(
+                        """
+                        INSERT INTO securities_master (symbol, exchange, scrip_code, company_name, sector, isin, is_active)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        ON CONFLICT (symbol, exchange) DO UPDATE
+                        SET scrip_code = EXCLUDED.scrip_code, company_name = EXCLUDED.company_name, isin = EXCLUDED.isin, is_active = EXCLUDED.is_active
+                        """,
+                        bse_records,
+                    )
+                logging.info(f"Successfully synced {len(bse_records)} BSE equities into securities_master DB.")
+    except Exception as e:
+        logging.warning(f"Error during BSE master sync: {e}")
+
 
 @router.post("/sync-master", response_model=MasterSyncResponseSchema)
 async def sync_securities_master(
     background_tasks: BackgroundTasks,
-    pg_pool=Depends(get_pg_pool)
+    pg_pool=Depends(get_pg_pool),
 ) -> MasterSyncResponseSchema:
     """
-    Triggers an asynchronous synchronization of all active NSE and BSE equities from official exchange repositories.
+    Triggers an asynchronous synchronization of active NSE and BSE equities and reports live database counts.
     """
+    nse_count = 0
+    bse_count = 0
+    if pg_pool is not None:
+        try:
+            async with pg_pool.acquire() as conn:
+                nse_count = int(await conn.fetchval("SELECT COUNT(*) FROM securities_master WHERE exchange = 'NSE' AND is_active = TRUE") or 0)
+                bse_count = int(await conn.fetchval("SELECT COUNT(*) FROM securities_master WHERE exchange = 'BSE' AND is_active = TRUE") or 0)
+        except Exception as exc:
+            logging.warning(f"Count query failed before master sync: {exc}")
+
     background_tasks.add_task(_sync_exchange_master_worker, pg_pool)
     return MasterSyncResponseSchema(
         status="ACCEPTED",
-        nse_count=2240,
-        bse_count=4500,
-        message="Exchange master synchronization task dispatched to background worker."
+        nse_count=nse_count,
+        bse_count=bse_count,
+        message="Exchange master synchronization task dispatched to background worker.",
     )
 
 

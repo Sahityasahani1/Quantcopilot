@@ -1,0 +1,26 @@
+{
+  "generated_at": "2026-12-08T19:14:13.349548+00:00",
+  "models": [
+    {
+      "name": "temporal_forecaster",
+      "onnx_file": "temporal_forecaster.onnx",
+      "bytes": 1144585,
+      "max_abs_diff": 4.76837158203125e-07,
+      "parity_ok": true
+    },
+    {
+      "name": "drl_agent",
+      "onnx_file": "drl_agent.onnx",
+      "bytes": 105818,
+      "max_abs_diff": 4.76837158203125e-07,
+      "parity_ok": true
+    },
+    {
+      "name": "causal_gat",
+      "onnx_file": "causal_gat.onnx",
+      "bytes": 65085,
+      "max_abs_diff": 7.009506225585938e-05,
+      "parity_ok": true
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "title": "QuantCopilot AI — OMS, Latency & Quantitative Model Health",
+  "uid": "quantcopilot-ops",
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API 5xx Errors",
+      "targets": [{ "expr": "quantcopilot_http_errors_5xx_total" }]
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Max Feed Staleness (s)",
+      "targets": [{ "expr": "quantcopilot_feed_staleness_seconds" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Latest OOS Rank IC",
+      "targets": [{ "expr": "quantcopilot_model_rank_ic" }]
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "80% CQR Empirical Coverage",
+      "targets": [{ "expr": "quantcopilot_cqr80_coverage" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "ML Worker ONNX Inference Requests",
+      "targets": [{ "expr": "ml_worker_infer_requests_total" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Feature Max PSI",
+      "targets": [{ "expr": "quantcopilot_feature_psi_max" }]
+    }
+  ]
+}

@@ -51,23 +51,34 @@ class MarketSequenceDataset(Dataset):
                 
                 # Check Redis for live intraday buffer
                 live_tick = db_market_loader.load_live_buffer_from_redis(sym)
-                if live_tick and "price" in live_tick:
-                    live_row = {
-                        "Date": time.strftime("%Y-%m-%d"),
-                        "Open": live_tick.get("open_price", live_tick["price"]),
-                        "High": live_tick.get("day_high", live_tick["price"]),
-                        "Low": live_tick.get("day_low", live_tick["price"]),
-                        "Close": live_tick["price"],
-                        "AvgPrice": live_tick.get("price"),
-                        "Volume": live_tick.get("volume_24h", 100000),
-                        "DelivQty": 0,
-                        "DelivPct": 50.0,
-                        "Trades": 10000
-                    }
-                    df = pd.concat([df, pd.DataFrame([live_row])], ignore_index=True)
-                
-                prices = df[close_col].dropna().values.astype(np.float32)
+                if live_tick and "price" in live_tick and "Date" in df.columns:
+                    today_str = time.strftime("%Y-%m-%d")
+                    last_dt = str(df["Date"].iloc[-1])[:10]
+                    if today_str > last_dt:
+                        live_row = {
+                            "Date": today_str,
+                            "Open": live_tick.get("open_price", live_tick["price"]),
+                            "High": live_tick.get("day_high", live_tick["price"]),
+                            "Low": live_tick.get("day_low", live_tick["price"]),
+                            "Close": live_tick["price"],
+                            "AvgPrice": live_tick.get("price"),
+                            "Volume": live_tick.get("volume_24h", 0),
+                            "DelivQty": 0,
+                            "DelivPct": np.nan,
+                            "Trades": np.nan
+                        }
+                        df = pd.concat([df, pd.DataFrame([live_row])], ignore_index=True)
+
+                # Clean valid Close rows BEFORE feature computation so prices & features align 1:1
+                df = df.dropna(subset=[close_col]).copy()
+                df[close_col] = pd.to_numeric(df[close_col], errors="coerce")
+                df = df[df[close_col] > 0].reset_index(drop=True)
+                if len(df) < (seq_len + horizon + 10):
+                    continue
+
+                prices = df[close_col].to_numpy(dtype=np.float32)
                 features, _ = build_alpha_feature_matrix(df)
+                assert len(prices) == len(features), f"Row mismatch for {sym}: {len(prices)} vs {len(features)}"
                 
                 # Sliding windows with step size 2 for balanced density
                 for i in range(0, len(features) - seq_len - horizon, 2):

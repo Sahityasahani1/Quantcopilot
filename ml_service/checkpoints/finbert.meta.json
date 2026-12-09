@@ -1,0 +1,9 @@
+{
+  "model_name": "ProsusAI/finbert",
+  "id2label": {
+    "0": "positive",
+    "1": "negative",
+    "2": "neutral"
+  },
+  "quantized": "QInt8"
+}

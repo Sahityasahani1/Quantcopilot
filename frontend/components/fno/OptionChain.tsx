@@ -9,18 +9,35 @@ interface OptionChainProps {
 }
 
 export const OptionChain: React.FC<OptionChainProps> = React.memo(({ onSelectContract }) => {
-  const { selectedFnoSymbol, fnoOptionChain, fetchFnoChain } = usePortfolioStore();
-  const [expiry, setExpiry] = useState("28-AUG-2026");
+  const { selectedFnoSymbol, fnoOptionChain, fnoExpiries, fetchFnoExpiries, fetchFnoChain } = usePortfolioStore();
+  const [expiry, setExpiry] = useState<string>("");
 
   useEffect(() => {
-    fetchFnoChain(selectedFnoSymbol, expiry);
+    let active = true;
+    fetchFnoExpiries(selectedFnoSymbol).then((exps) => {
+      if (!active) return;
+      if (exps.length > 0) {
+        const first = exps[0].expiry_str;
+        setExpiry(first);
+        fetchFnoChain(selectedFnoSymbol, first);
+      } else {
+        fetchFnoChain(selectedFnoSymbol);
+      }
+    });
+    return () => { active = false; };
+  }, [selectedFnoSymbol, fetchFnoExpiries, fetchFnoChain]);
+
+  useEffect(() => {
+    if (expiry) {
+      fetchFnoChain(selectedFnoSymbol, expiry);
+    }
   }, [selectedFnoSymbol, expiry, fetchFnoChain]);
 
-  const spot = fnoOptionChain?.spot_price || 24144.10;
-  const pcr = fnoOptionChain?.pcr_ratio || 1.15;
-  const maxPain = fnoOptionChain?.max_pain_strike || 24150.0;
-  const totalCalls = fnoOptionChain?.total_call_oi || 450000;
-  const totalPuts = fnoOptionChain?.total_put_oi || 520000;
+  const spot = fnoOptionChain?.spot_price ?? 0;
+  const pcr = fnoOptionChain?.pcr_ratio ?? 0;
+  const maxPain = fnoOptionChain?.max_pain_strike ?? 0;
+  const totalCalls = fnoOptionChain?.total_call_oi ?? 0;
+  const totalPuts = fnoOptionChain?.total_put_oi ?? 0;
   const strikes: OptionStrike[] = fnoOptionChain?.strikes || [];
 
   return (
@@ -33,10 +50,21 @@ export const OptionChain: React.FC<OptionChainProps> = React.memo(({ onSelectCon
             onChange={(e) => setExpiry(e.target.value)}
             className="bg-[#161C19] border border-white/[0.065] text-[#F2F0E8] rounded-sm px-2 py-0.5 text-[10px] outline-none"
           >
-            <option value="28-AUG-2026" className="bg-[#161C19]">28-AUG-2026 (Weekly)</option>
-            <option value="04-SEP-2026" className="bg-[#161C19]">04-SEP-2026 (Weekly)</option>
-            <option value="25-SEP-2026" className="bg-[#161C19]">25-SEP-2026 (Monthly)</option>
+            {fnoExpiries.length > 0 ? (
+              fnoExpiries.map((exp) => (
+                <option key={exp.iso_date} value={exp.expiry_str} className="bg-[#161C19]">
+                  {exp.expiry_str} ({exp.kind})
+                </option>
+              ))
+            ) : (
+              <option value="" className="bg-[#161C19]">Loading NSE Expiries...</option>
+            )}
           </select>
+          {fnoOptionChain?.is_simulated && (
+            <span className="px-1.5 py-0.5 text-[9px] bg-[#B89655]/20 text-[#C8A96B] border border-[#B89655]/30 rounded-sm">
+              MODEL / NO LIVE BROKER OI
+            </span>
+          )}
         </div>
 
         <div className="flex items-center space-x-4">
@@ -48,6 +76,14 @@ export const OptionChain: React.FC<OptionChainProps> = React.memo(({ onSelectCon
             <span className="text-[#68716C]">Max Pain:</span>
             <span className="font-semibold text-[#F2F0E8]">₹{maxPain}</span>
           </div>
+          {fnoOptionChain?.net_gex !== undefined && (
+            <div className="flex items-center space-x-1">
+              <span className="text-[#68716C]">Net GEX:</span>
+              <span className={`font-semibold ${fnoOptionChain.net_gex >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
+                ₹{(fnoOptionChain.net_gex / 1e7).toFixed(2)}Cr
+              </span>
+            </div>
+          )}
           <div className="flex items-center space-x-1">
             <span className="text-[#68716C]">Call OI:</span>
             <span className="text-[#A7ADA8]">{(totalCalls / 100000).toFixed(2)}L</span>

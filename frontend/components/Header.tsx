@@ -11,8 +11,10 @@ export const Header: React.FC = () => {
     portfolio, 
     gnnRisk, 
     connectionStatus, 
-    marketStatus, 
-    fetchMarketData, 
+    marketStatus,
+    isSimulatedFeed,
+    fetchMarketData,
+    fetchPortfolioSummary,
     initLiveFeed,
     hydrateFromStorage,
     fetchSavedPositionsFromBackend
@@ -24,7 +26,8 @@ export const Header: React.FC = () => {
   useEffect(() => {
     hydrateFromStorage();
     fetchSavedPositionsFromBackend();
-  }, [hydrateFromStorage, fetchSavedPositionsFromBackend]);
+    fetchPortfolioSummary();
+  }, [hydrateFromStorage, fetchSavedPositionsFromBackend, fetchPortfolioSummary]);
 
   // Global Ctrl+K / Cmd+K keyboard shortcut
   useEffect(() => {
@@ -70,6 +73,7 @@ export const Header: React.FC = () => {
   const isPositiveDaily = portfolio.daily_pnl >= 0;
   const isMarketOpen = marketStatus ? marketStatus.is_market_open : false;
   const isPreOpen = marketStatus?.status === "PRE_OPEN";
+  const isHoliday = marketStatus?.status === "HOLIDAY";
 
   return (
     <>
@@ -101,16 +105,20 @@ export const Header: React.FC = () => {
                 <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#159570]" />
               ) : isPreOpen ? (
                 <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#B89655]" />
+              ) : isHoliday ? (
+                <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#C45D62]" />
               ) : (
                 <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#68716C]" />
               )}
             </span>
 
-            <span className="font-sans text-[11px] font-medium text-[#A7ADA8] tracking-wide">
+            <span className="font-sans text-[11px] font-medium text-[#A7ADA8] tracking-wide" title={marketStatus?.message || ""}>
               {isMarketOpen
                 ? "NSE ● MARKET OPEN"
                 : isPreOpen
                 ? "NSE ● PRE-OPEN"
+                : isHoliday
+                ? "NSE ● HOLIDAY"
                 : "NSE ● MARKET CLOSED"}
             </span>
 
@@ -203,11 +211,19 @@ export const Header: React.FC = () => {
           <div className="flex items-center space-x-1.5 bg-[#111614] border border-white/[0.065] rounded-md px-2.5 py-1 text-[11px] font-mono transition-all duration-200">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                connectionStatus === "CONNECTED" ? "bg-[#159570]" : "bg-[#B89655]"
+                isSimulatedFeed
+                  ? "bg-[#B89655]"
+                  : connectionStatus === "CONNECTED"
+                  ? "bg-[#159570]"
+                  : "bg-[#B89655]"
               }`}
             />
             <span className="text-[#A7ADA8] hidden sm:inline transition-colors duration-200">
-              {connectionStatus === "CONNECTED" ? "LIVE FEED" : connectionStatus}
+              {isSimulatedFeed
+                ? "NON-PROD / CACHED"
+                : connectionStatus === "CONNECTED"
+                ? "LIVE FEED"
+                : connectionStatus}
             </span>
           </div>
         </div>

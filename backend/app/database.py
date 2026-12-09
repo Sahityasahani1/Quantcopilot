@@ -21,6 +21,8 @@ async def init_db_pools() -> None:
         if db_state.pg_pool:
             async with db_state.pg_pool.acquire() as conn:
                 await initialize_database_schema(conn)
+            from app.services.pg_mirror import hydrate_ledger
+            await hydrate_ledger()
     except Exception:
         db_state.pg_pool = None
 

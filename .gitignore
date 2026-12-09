@@ -52,9 +52,15 @@ MANIFEST
 *.pt
 *.pth
 *.onnx
+*.onnx.data
 *.pkl
 *.h5
 *.joblib
+*.npz
+catboost_info/
+mlruns/
+ml_service/checkpoints_backup_*/
+ml_service/checkpoints/*.backup_*.json
 ml_service/__pycache__/
 backend/app/__pycache__/
 backend/app/routers/__pycache__/
@@ -96,6 +102,12 @@ yarn-error.log*
 *.sqlite3
 *.db
 *.log
+
+# Temporary Docs & Training Logs
+*.docx
+clf_dir_log.txt
+logs_phase1_*.txt
+roadmap_extracted.txt
 
 # Raw External Data Bank Archive
 NSE-Data-bank-main/

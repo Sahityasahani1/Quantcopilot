@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 import asyncpg
 import redis.asyncio as aioredis
 import yfinance as yf
+from app.config import settings
 from app.database import get_pg_pool, get_redis_client
 from app.schemas import (
     PortfolioSummarySchema, 
@@ -25,6 +26,7 @@ from app.schemas import (
     BatchLiveQuotesResponseSchema
 )
 from app.services.yahoo_direct_db import resolve_yahoo_symbol
+from ml_service.portfolio_risk import compute_portfolio_var_cvar, compute_nav_performance
 
 logger = logging.getLogger("portfolio_router")
 
@@ -55,14 +57,31 @@ async def get_portfolio_summary(
                     summary_row = await conn.fetchrow(
                         "SELECT total_equity, realized_pnl, unrealized_pnl, daily_pnl, daily_pnl_percentage, net_exposure, margin_usage, sharpe_ratio, var_99 FROM portfolio_summary ORDER BY updated_at DESC LIMIT 1"
                     )
+                    pos_dicts = [p.model_dump() for p in positions]
+                    risk_metrics = compute_portfolio_var_cvar(pos_dicts, confidence=0.99, lookback_days=252)
+                    nav_rows = await conn.fetch(
+                        "SELECT daily_return FROM portfolio_nav_history WHERE account_id = 'default' ORDER BY date ASC"
+                    )
+                    nav_perf = compute_nav_performance([float(r["daily_return"] or 0.0) for r in nav_rows])
+
                     if summary_row:
                         data = dict(summary_row)
                         data["positions"] = positions
+                        data["var_99"] = float(risk_metrics["var_99"])
+                        data["cvar_99"] = float(risk_metrics["cvar_99"])
+                        data["parametric_var_99"] = float(risk_metrics["parametric_var_99"])
+                        data["cornish_fisher_var_99"] = float(risk_metrics["cornish_fisher_var_99"])
+                        data["insufficient_history"] = bool(risk_metrics["insufficient_history"])
+                        if nav_rows and not nav_perf.get("insufficient_history", True):
+                            data["sharpe_ratio"] = float(nav_perf["sharpe_ratio"])
+                        else:
+                            data["sharpe_ratio"] = 0.0
+                        data["data_source"] = "postgres_ledoit_wolf_var"
                         return PortfolioSummarySchema(**data)
         except Exception:
             pass
 
-    # Clean slate portfolio if DB table has not been populated yet
+    # Clean slate portfolio if DB table has not been populated yet (zero hardcoded metrics)
     return PortfolioSummarySchema(
         total_equity=500000.0,
         realized_pnl=0.0,
@@ -73,6 +92,11 @@ async def get_portfolio_summary(
         margin_usage=0.0,
         sharpe_ratio=0.0,
         var_99=0.0,
+        cvar_99=0.0,
+        parametric_var_99=0.0,
+        cornish_fisher_var_99=0.0,
+        insufficient_history=True,
+        data_source="empty_portfolio",
         positions=[]
     )
 
@@ -161,14 +185,41 @@ async def sync_portfolio_positions(
 
                     total_equity = round(500000.0 + total_unrealized, 2)
                     margin_usage = round((total_current / max(1.0, total_equity)) * 100.0, 2)
+                    risk_metrics = compute_portfolio_var_cvar(
+                        [sp.model_dump() for sp in saved_positions], confidence=0.99, lookback_days=252
+                    )
+                    var_99_val = float(risk_metrics["var_99"])
+                    total_realized = round(sum(float(sp.realized_pnl) for sp in saved_positions), 2)
+                    daily_ret_dec = round(total_unrealized / max(1.0, total_equity), 6)
+                    daily_ret_pct = round(daily_ret_dec * 100.0, 2)
+
+                    today_d = datetime.now(timezone.utc).date()
+                    cash_val = round(total_equity - abs(total_current), 2)
+                    await conn.execute(
+                        """
+                        INSERT INTO portfolio_nav_history (account_id, date, nav, cash, invested, daily_return)
+                        VALUES ('default', $1, $2, $3, $4, $5)
+                        ON CONFLICT (account_id, date) DO UPDATE SET
+                            nav = EXCLUDED.nav,
+                            cash = EXCLUDED.cash,
+                            invested = EXCLUDED.invested,
+                            daily_return = EXCLUDED.daily_return
+                        """,
+                        today_d, total_equity, cash_val, round(abs(total_current), 2), daily_ret_dec
+                    )
+                    nav_rows = await conn.fetch(
+                        "SELECT daily_return FROM portfolio_nav_history WHERE account_id = 'default' ORDER BY date ASC"
+                    )
+                    nav_perf = compute_nav_performance([float(r["daily_return"] or 0.0) for r in nav_rows])
+                    sharpe_val = float(nav_perf["sharpe_ratio"]) if not nav_perf.get("insufficient_history", True) else 0.0
+
                     await conn.execute(
                         """
                         INSERT INTO portfolio_summary (total_equity, realized_pnl, unrealized_pnl, daily_pnl, daily_pnl_percentage, net_exposure, margin_usage, sharpe_ratio, var_99)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, 2.85, 18200.0)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                         """,
-                        total_equity, 0.0, total_unrealized, total_unrealized, 
-                        round((total_unrealized / max(1.0, total_equity)) * 100.0, 2),
-                        round(total_current, 2), margin_usage
+                        total_equity, total_realized, total_unrealized, total_unrealized,
+                        daily_ret_pct, round(total_current, 2), margin_usage, sharpe_val, var_99_val
                     )
 
             return SyncPositionsResponseSchema(
@@ -394,9 +445,49 @@ def fetch_single_yfinance_quote(symbol: str, exchange: str = "NSE") -> LiveYfina
     except Exception as e:
         logger.warning(f"Error fetching live quote for {clean_sym} ({yf_sym}): {e}")
 
-    # Fallback sanity
+    data_source = "yfinance"
+    is_simulated = False
+
     if price <= 0.0:
-        price = 1000.0
+        from app.routers.websocket import manager
+        live_tick = manager.live_state.get(clean_sym)
+        if live_tick and float(live_tick.get("price", 0.0)) > 0.0:
+            price = float(live_tick["price"])
+            prev_close = float(live_tick.get("prev_close") or price)
+            open_p = float(live_tick.get("open_price") or price)
+            day_h = float(live_tick.get("day_high") or price)
+            day_l = float(live_tick.get("day_low") or price)
+            vol = int(live_tick.get("volume_24h") or 0)
+            data_source = str(live_tick.get("data_source", "ws_live_state"))
+            is_simulated = bool(live_tick.get("is_simulated", False))
+
+    if price <= 0.0 and not settings.DATA_STRICT_MODE:
+        # Non-strict fallback: read latest verified closing bar from local data_cache
+        cache_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_service", "data_cache"))
+        for fname in (f"{clean_sym}-EQ.csv", f"{clean_sym}.csv"):
+            fp = os.path.join(cache_dir, fname)
+            if os.path.exists(fp):
+                try:
+                    import pandas as pd
+                    cdf = pd.read_csv(fp).tail(2)
+                    if not cdf.empty:
+                        price = float(cdf.iloc[-1]["Close"])
+                        prev_close = float(cdf.iloc[-2]["Close"]) if len(cdf) > 1 else price
+                        open_p = float(cdf.iloc[-1].get("Open", price))
+                        day_h = float(cdf.iloc[-1].get("High", price))
+                        day_l = float(cdf.iloc[-1].get("Low", price))
+                        vol = int(cdf.iloc[-1].get("Volume", 0))
+                        data_source = "historical_csv_close"
+                        is_simulated = True
+                        break
+                except Exception:
+                    pass
+
+    if price <= 0.0:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Authentic live quote unavailable for {clean_sym} ({yf_sym}).",
+        )
     if prev_close <= 0.0:
         prev_close = price
 
@@ -422,7 +513,9 @@ def fetch_single_yfinance_quote(symbol: str, exchange: str = "NSE") -> LiveYfina
         pe_ratio=pe_ratio,
         currency="INR",
         last_updated=datetime.now(timezone.utc).isoformat(),
-        source="yfinance"
+        source=data_source,
+        is_simulated=is_simulated,
+        data_staleness_ms=0,
     )
 
 
@@ -454,21 +547,7 @@ async def get_yfinance_batch_quotes(payload: BatchLiveQuotesRequestSchema) -> Ba
                 quote = future.result()
                 results[sym] = quote
             except Exception as e:
-                logger.error(f"Failed to fetch yfinance quote for {sym}: {e}")
-                results[sym] = LiveYfinanceQuoteSchema(
-                    symbol=sym,
-                    yf_symbol=resolve_yahoo_symbol(sym),
-                    company_name=sym,
-                    exchange="NSE",
-                    price=1000.0,
-                    prev_close=1000.0,
-                    change_pts=0.0,
-                    change_pct=0.0,
-                    volume=0,
-                    currency="INR",
-                    last_updated=datetime.now(timezone.utc).isoformat(),
-                    source="fallback"
-                )
+                logger.error(f"Failed to fetch live quote for {sym}: {e}")
 
     return BatchLiveQuotesResponseSchema(
         timestamp=datetime.now(timezone.utc).isoformat(),

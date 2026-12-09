@@ -13,7 +13,8 @@ import {
   Settings,
   ChevronRight,
   ShieldCheck,
-  Target
+  Target,
+  ClipboardList
 } from "lucide-react";
 
 interface NavItem {
@@ -69,6 +70,13 @@ export const Sidebar: React.FC = () => {
           icon: <FlaskConical className="h-4 w-4" />,
           badge: "LIVE YF",
           badgeVariant: "cyan"
+        },
+        { 
+          id: "orders", 
+          label: "Order Blotter & Audit", 
+          icon: <ClipboardList className="h-4 w-4" />,
+          badge: "OMS",
+          badgeVariant: "slate"
         }
       ]
     },

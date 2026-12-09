@@ -19,6 +19,11 @@ export interface PortfolioSummary {
   margin_usage: number;
   sharpe_ratio: number;
   var_99: number;
+  cvar_99?: number;
+  parametric_var_99?: number;
+  cornish_fisher_var_99?: number;
+  insufficient_history?: boolean;
+  data_source?: string;
   positions: Position[];
 }
 
@@ -96,7 +101,7 @@ export interface MarketTicker {
 }
 
 export interface MarketStatus {
-  status: "OPEN" | "CLOSED" | "PRE_OPEN" | "POST_CLOSE" | "WEEKEND";
+  status: "OPEN" | "CLOSED" | "PRE_OPEN" | "POST_CLOSE" | "WEEKEND" | "HOLIDAY";
   message: string;
   current_time_ist: string;
   next_session_time_ist: string;
@@ -131,6 +136,9 @@ export interface IndianMarketTicker {
   fifty_two_week_high?: number;
   fifty_two_week_low?: number;
   timestamp: number;
+  is_simulated?: boolean;
+  data_source?: string;
+  data_staleness_ms?: number;
 }
 
 export interface IndianMarketPayload {
@@ -138,6 +146,8 @@ export interface IndianMarketPayload {
   timestamp: string;
   latency_avg_ms: number;
   market_status?: MarketStatus;
+  is_simulated?: boolean;
+  data_source?: string;
   tickers: IndianMarketTicker[];
 }
 
@@ -180,7 +190,7 @@ export interface PositionInput {
 
 export type ConnectionStatus = "DISCONNECTED" | "CONNECTING" | "CONNECTED" | "ERROR";
 
-export type ActiveTab = "dashboard" | "fno_terminal" | "watchlist" | "portfolio_lab" | "ai_audit" | "nse_market" | "gnn_risk" | "strategy" | "settings";
+export type ActiveTab = "dashboard" | "fno_terminal" | "watchlist" | "portfolio_lab" | "ai_audit" | "nse_market" | "gnn_risk" | "strategy" | "orders" | "settings";
 
 export interface CandleData {
   time: number;
@@ -200,6 +210,13 @@ export interface IndexTicker {
   low: number;
 }
 
+export interface OptionExpiryItem {
+  expiry_str: string;
+  iso_date: string;
+  kind: "Weekly" | "Monthly" | string;
+  days_to_expiry: number;
+}
+
 export interface OptionStrike {
   strike_price: number;
   call_oi: number;
@@ -209,11 +226,17 @@ export interface OptionStrike {
   call_ltp: number;
   call_delta: number;
   call_gamma: number;
+  call_theta?: number;
+  call_vega?: number;
+  call_gex?: number;
   put_ltp: number;
   put_iv: number;
   put_volume: number;
   put_delta: number;
   put_gamma: number;
+  put_theta?: number;
+  put_vega?: number;
+  put_gex?: number;
   put_oi: number;
   put_change_oi: number;
 }
@@ -228,6 +251,11 @@ export interface OptionChainPayload {
   expiry_date: string;
   gnn_gamma_risk_index: number;
   gnn_regime: string;
+  net_gex?: number;
+  gex_flip_strike?: number;
+  is_simulated?: boolean;
+  data_source?: string;
+  data_staleness_ms?: number;
   strikes: OptionStrike[];
 }
 
@@ -243,6 +271,8 @@ export interface MarketDepth {
   asks: MarketDepthEntry[];
   total_buy_qty: number;
   total_sell_qty: number;
+  is_simulated?: boolean;
+  data_source?: string;
 }
 
 export interface GNNContagionSignal {
@@ -306,6 +336,9 @@ export interface AssetAuditItem {
   future_prediction: AssetFuturePrediction;
   executive_verdict: string;
   timestamp: string;
+  data_source?: string;
+  is_simulated?: boolean;
+  data_staleness_ms?: number;
 }
 
 export interface UniverseAuditResponse {
@@ -317,6 +350,8 @@ export interface UniverseAuditResponse {
   bearish_count: number;
   neutral_count: number;
   top_policy_tailwind: string;
+  data_source?: string;
+  is_simulated?: boolean;
   items: AssetAuditItem[];
 }
 
@@ -340,6 +375,8 @@ export interface LiveYfinanceQuote {
   currency: string;
   last_updated: string;
   source: string;
+  is_simulated?: boolean;
+  data_staleness_ms?: number;
 }
 
 export interface LabPortfolioPosition {

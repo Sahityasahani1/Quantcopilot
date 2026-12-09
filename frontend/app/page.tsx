@@ -13,6 +13,7 @@ import { AiUniverseAuditView } from "../components/trading/AiUniverseAuditView";
 import { LivePortfolioLab } from "../components/trading/LivePortfolioLab";
 import { WatchlistAuditView } from "../components/trading/WatchlistAuditView";
 import { WorkstationSettingsView } from "../components/WorkstationSettingsView";
+import { OrdersBlotter } from "../components/trading/OrdersBlotter";
 import { LiveTickPrice } from "../components/common/LiveTickPrice";
 
 export default function Home() {
@@ -52,6 +53,14 @@ export default function Home() {
             setActiveTab("fno_terminal");
           }} 
         />
+      </div>
+    );
+  }
+
+  if (activeTab === "orders") {
+    return (
+      <div key="orders" className="w-full max-w-[1600px] mx-auto animate-fade-in-up">
+        <OrdersBlotter />
       </div>
     );
   }

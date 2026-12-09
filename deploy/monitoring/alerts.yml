@@ -1,0 +1,34 @@
+groups:
+  - name: quantcopilot_production_alerts
+    rules:
+      - alert: FeedStaleAlert
+        expr: quantcopilot_feed_staleness_seconds > 5
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Live NSE market feed tick staleness exceeded 5 seconds"
+
+      - alert: ConformalCoverageDrift
+        expr: quantcopilot_cqr80_coverage < 0.74 or quantcopilot_cqr80_coverage > 0.86
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "80% Conformal Quantile Regression coverage drifted outside [74%, 86%]"
+
+      - alert: RankICDrift
+        expr: quantcopilot_model_rank_ic < 0.025
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Rolling OOS Spearman Rank IC dropped below 0.025"
+
+      - alert: HighApi5xxRate
+        expr: increase(quantcopilot_http_errors_5xx_total[5m]) > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API Gateway recorded > 5 HTTP 5xx errors within 5 minutes"

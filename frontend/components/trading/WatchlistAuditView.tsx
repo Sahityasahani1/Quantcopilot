@@ -216,7 +216,11 @@ export const WatchlistAuditView: React.FC = () => {
     if (!orderModalStock) return;
     const sym = orderModalStock.symbol;
     const quote = orderModalStock.quote;
-    const curPrice = quote?.price || orderModalStock.audit?.spot_price || 1000.0;
+    const curPrice = quote?.price || orderModalStock.audit?.spot_price || 0;
+    if (curPrice <= 0) {
+      setOrderSuccess("Unavailable live quote; cannot compute valid order price.");
+      return;
+    }
 
     const newPos: PositionInput = {
       symbol: sym,

@@ -1,26 +1,56 @@
+from typing import List, Union
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "QuantCopilot AI"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
+    ENVIRONMENT: str = "development"
+    DATA_STRICT_MODE: bool = False
+    AUTH_REQUIRED: bool = False
+    SECRET_KEY: str = "dev-only-insecure-secret-change-in-prod"
+
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "quantcopilot"
     REDIS_URL: str = "redis://localhost:6379/0"
-    CORS_ORIGINS: list[str] = ["*"]
+    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
     GNN_MODEL_HIDDEN_DIM: int = 64
     GNN_ATTENTION_HEADS: int = 8
     GNN_LAYERS: int = 3
 
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, str):
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
+        return v
+
     @property
     def DATABASE_URL(self) -> str:
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return (
+            f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    def validate_production_settings(self) -> None:
+        """Fail fast in production when insecure defaults remain configured."""
+        if self.ENVIRONMENT.lower() == "production":
+            if self.POSTGRES_PASSWORD == "postgres":
+                raise RuntimeError("Insecure default POSTGRES_PASSWORD is not allowed in production.")
+            if "insecure" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+                raise RuntimeError("SECRET_KEY must be set to >=32 random chars in production.")
+            if "*" in self.CORS_ORIGINS:
+                raise RuntimeError("Wildcard CORS_ORIGINS='*' is forbidden in production.")
 
     class Config:
         case_sensitive = True
+        env_file = ".env"
+
 
 settings: Settings = Settings()

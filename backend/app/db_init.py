@@ -6,6 +6,8 @@ import json
 from typing import Any, Dict, List
 import asyncpg
 
+from app.schema_oms import OMS_SCHEMA_SQL
+
 # Table Creation DDL Statements
 CREATE_POSITIONS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS positions (
@@ -104,10 +106,43 @@ VALUES
 ON CONFLICT (symbol) DO NOTHING;
 """
 
+CREATE_EXCHANGE_HOLIDAYS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS exchange_holidays (
+    exchange VARCHAR(10) NOT NULL DEFAULT 'NSE',
+    holiday_date DATE NOT NULL,
+    holiday_name VARCHAR(255) NOT NULL,
+    category VARCHAR(50) DEFAULT 'TRADING_HOLIDAY',
+    PRIMARY KEY (exchange, holiday_date)
+);
+"""
+
+CREATE_PORTFOLIO_NAV_HISTORY_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS portfolio_nav_history (
+    id BIGSERIAL PRIMARY KEY,
+    account_id VARCHAR(64) NOT NULL DEFAULT 'default',
+    date DATE NOT NULL,
+    nav DOUBLE PRECISION NOT NULL,
+    cash DOUBLE PRECISION NOT NULL,
+    invested DOUBLE PRECISION NOT NULL,
+    daily_return DOUBLE PRECISION DEFAULT 0.0,
+    benchmark_return DOUBLE PRECISION DEFAULT 0.0,
+    CONSTRAINT unique_account_nav_date UNIQUE (account_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_nav_account_date ON portfolio_nav_history (account_id, date DESC);
+"""
+
+CREATE_AUDIT_CACHE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS ai_universe_audit_cache (
+    symbol VARCHAR(50) PRIMARY KEY,
+    payload_json JSONB NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 SEED_PORTFOLIO_SUMMARY_SQL = """
 INSERT INTO portfolio_summary (total_equity, realized_pnl, unrealized_pnl, daily_pnl, daily_pnl_percentage, net_exposure, margin_usage, sharpe_ratio, var_99)
-VALUES (1450000.00, 13200.0, 51352.0, 8450.00, 0.58, 1145000.0, 28.5, 2.85, 18200.0)
-ON CONFLICT DO NOTHING;
+SELECT 500000.00, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+WHERE NOT EXISTS (SELECT 1 FROM portfolio_summary);
 """
 
 SEED_GNN_NODES_SQL = """
@@ -293,11 +328,26 @@ async def initialize_database_schema(conn: asyncpg.Connection) -> None:
     await conn.execute(CREATE_GNN_NODES_TABLE_SQL)
     await conn.execute(CREATE_HISTORICAL_TABLE_SQL)
     await conn.execute(CREATE_SECURITIES_TABLE_SQL)
+    await conn.execute(CREATE_EXCHANGE_HOLIDAYS_TABLE_SQL)
+    await conn.execute(CREATE_PORTFOLIO_NAV_HISTORY_TABLE_SQL)
+    await conn.execute(CREATE_AUDIT_CACHE_TABLE_SQL)
+    # Phase 3: users, accounts, orders, executions, risk settings, audit trail
+    await conn.execute(OMS_SCHEMA_SQL)
 
-    # Seed initial data if tables are freshly created
-    await conn.execute(SEED_POSITIONS_SQL)
+    # Seed exchange holidays cleanly
+    try:
+        from app.services.nse_calendar import OFFICIAL_NSE_HOLIDAYS
+        import pandas as pd
+        hol_rows = [("NSE", pd.to_datetime(dt).date(), desc) for dt, desc in OFFICIAL_NSE_HOLIDAYS.items()]
+        await conn.executemany(
+            "INSERT INTO exchange_holidays (exchange, holiday_date, holiday_name) VALUES ($1, $2, $3) ON CONFLICT (exchange, holiday_date) DO NOTHING",
+            hol_rows,
+        )
+    except Exception:
+        pass
+
+    # Seed clean zeroed summary and verified NSE/BSE securities catalog (no fake positions/GNN mocks)
     await conn.execute(SEED_PORTFOLIO_SUMMARY_SQL)
-    await conn.execute(SEED_GNN_NODES_SQL)
     await conn.execute(SEED_SECURITIES_SQL)
 
 
