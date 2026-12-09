@@ -21,7 +21,20 @@ from app.auth.security import (
     verify_password,
 )
 from app.config import settings
-from app.services.ledger import ensure_dev_principal, get_ledger, register_user
+from app.services.ledger import (
+    default_risk,
+    ensure_dev_principal,
+    get_ledger,
+    register_user,
+)
+from app.services.pg_auth import (
+    ensure_cached_principal,
+    fetch_primary_account,
+    fetch_refresh_token,
+    fetch_risk,
+    fetch_user_by_email,
+    fetch_user_by_id,
+)
 from app.services.pg_mirror import (
     mirror_audit_tail,
     mirror_broker_credential,
@@ -30,6 +43,8 @@ from app.services.pg_mirror import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+_DEV_PRINCIPAL_MIRRORED = False
 
 
 class RegisterBody(BaseModel):
@@ -81,7 +96,7 @@ def issue_session(user: Dict[str, Any], account: Dict[str, Any]) -> Dict[str, An
     return _public_session(user, account, access, refresh)
 
 
-def current_principal(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+async def current_principal(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     ledger = get_ledger()
     header = request.headers.get("authorization", "")
     if header.lower().startswith("bearer "):
@@ -92,13 +107,25 @@ def current_principal(request: Request) -> Tuple[Dict[str, Any], Dict[str, Any]]
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         user = ledger.users.get(claims["sub"])
         account = ledger.accounts.get(claims["account_id"])
+        if user is None or account is None:
+            user, account = await ensure_cached_principal(
+                ledger, claims["sub"], claims["account_id"]
+            )
         if user is None or account is None or account["user_id"] != user["id"]:
             raise HTTPException(status_code=401, detail="Unknown session.")
         return user, account
     if settings.AUTH_REQUIRED:
         raise HTTPException(status_code=401, detail="Not authenticated")
     created = ensure_dev_principal(ledger)
-    return created["user"], created["account"]
+    account = created.get("account")
+    if account is None:
+        raise HTTPException(status_code=401, detail="Dev account is unavailable.")
+    global _DEV_PRINCIPAL_MIRRORED
+    if not _DEV_PRINCIPAL_MIRRORED:
+        risk = ledger.risk.setdefault(account["id"], default_risk(account["id"]))
+        await mirror_registration(created["user"], account, risk)
+        _DEV_PRINCIPAL_MIRRORED = True
+    return created["user"], account
 
 
 def require_trader(principal: Tuple[Dict[str, Any], Dict[str, Any]] = Depends(current_principal)):
@@ -128,12 +155,13 @@ async def register(body: RegisterBody) -> Dict[str, Any]:
 @router.post("/login")
 async def login(body: LoginBody) -> Dict[str, Any]:
     ledger = get_ledger()
-    user = ledger.user_by_email(body.email)
+    user = await fetch_user_by_email(ledger, body.email)
     if user is None or not verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
-    account = ledger.primary_account(user["id"])
+    account = await fetch_primary_account(ledger, user["id"])
     if account is None:
         raise HTTPException(status_code=401, detail="No account is attached to this user.")
+    await fetch_risk(ledger, account["id"])
     session = issue_session(user, account)
     await mirror_refresh_token(hash_refresh_token(session["refresh_token"]), user["id"])
     return session
@@ -147,13 +175,15 @@ async def refresh(body: RefreshBody) -> Dict[str, Any]:
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     old_hash = hash_refresh_token(body.refresh_token)
-    stored = ledger.refresh_hashes.get(old_hash)
+    stored = await fetch_refresh_token(ledger, old_hash)
     if stored is None or stored["revoked"] or stored["user_id"] != claims["sub"]:
         raise HTTPException(status_code=401, detail="Refresh token is no longer valid.")
     stored["revoked"] = True
     await mirror_refresh_token(old_hash, claims["sub"], revoked=True)
-    user = ledger.users[claims["sub"]]
-    account = ledger.primary_account(user["id"])
+    user = await fetch_user_by_id(ledger, claims["sub"])
+    if user is None:
+        raise HTTPException(status_code=401, detail="Unknown user.")
+    account = await fetch_primary_account(ledger, user["id"])
     if account is None:
         raise HTTPException(status_code=401, detail="No account is attached to this user.")
     session = issue_session(user, account)

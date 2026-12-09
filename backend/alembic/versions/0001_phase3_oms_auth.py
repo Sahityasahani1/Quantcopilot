@@ -29,8 +29,15 @@ _DROP_ORDER = (
 )
 
 
+def _statements(sql_blob: str) -> list[str]:
+    lines = [line for line in sql_blob.splitlines() if not line.strip().startswith("--")]
+    cleaned = "\n".join(lines)
+    return [stmt.strip() for stmt in cleaned.split(";") if stmt.strip()]
+
+
 def upgrade() -> None:
-    op.execute(OMS_SCHEMA_SQL)
+    for stmt in _statements(OMS_SCHEMA_SQL):
+        op.execute(stmt)
 
 
 def downgrade() -> None:

@@ -14,7 +14,7 @@ down_revision = "0001_phase3_oms_auth"
 branch_labels = None
 depends_on = None
 
-HYPERTABLE_SQL = """
+INTRADAY_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS intraday_candles (
     symbol VARCHAR(50) NOT NULL,
     exchange VARCHAR(10) NOT NULL DEFAULT 'NSE',
@@ -26,9 +26,12 @@ CREATE TABLE IF NOT EXISTS intraday_candles (
     close_price DOUBLE PRECISION NOT NULL,
     volume BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (symbol, exchange, timeframe, bucket_ts)
-);
-CREATE INDEX IF NOT EXISTS idx_intraday_bucket_desc ON intraday_candles (bucket_ts DESC);
+)
+"""
 
+INTRADAY_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_intraday_bucket_desc ON intraday_candles (bucket_ts DESC)"
+
+TIMESCALEDB_BLOCK_SQL = """
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb') THEN
@@ -64,12 +67,14 @@ BEGIN
         PERFORM add_compression_policy('intraday_candles', INTERVAL '14 days', if_not_exists => TRUE);
     END IF;
 END
-$$;
+$$
 """
 
 
 def upgrade() -> None:
-    op.execute(HYPERTABLE_SQL)
+    op.execute(INTRADAY_TABLE_SQL)
+    op.execute(INTRADAY_INDEX_SQL)
+    op.execute(TIMESCALEDB_BLOCK_SQL)
 
 
 def downgrade() -> None:

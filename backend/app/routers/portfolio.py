@@ -5,6 +5,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 import asyncpg
 import redis.asyncio as aioredis
 import yfinance as yf
@@ -26,6 +27,10 @@ from app.schemas import (
     BatchLiveQuotesResponseSchema
 )
 from app.services.yahoo_direct_db import resolve_yahoo_symbol
+from app.services import ml_client
+from app.services.ledger import get_ledger
+from app.services.pg_oms_store import PgOmsStore
+from app.routers.auth import require_trader
 from ml_service.portfolio_risk import compute_portfolio_var_cvar, compute_nav_performance
 
 logger = logging.getLogger("portfolio_router")
@@ -289,6 +294,146 @@ async def clear_portfolio_positions(
     return {"status": "SUCCESS", "message": "All positions cleared"}
 
 
+class LabPositionIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40)
+    side: str = "LONG"
+    quantity: float = Field(gt=0)
+    entry_price: float = Field(gt=0)
+    exchange: str = "NSE"
+    company_name: Optional[str] = None
+
+
+def _memory_lab_rows(account_id: str) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for (acct, symbol, exchange, product_type), pos in get_ledger().positions.items():
+        if acct != account_id or product_type not in ("LAB_LONG", "LAB_SHORT"):
+            continue
+        side = "LONG" if product_type == "LAB_LONG" else "SHORT"
+        rows.append(
+            {
+                "id": f"{symbol}-{side}",
+                "symbol": symbol,
+                "exchange": exchange,
+                "side": side,
+                "quantity": abs(float(pos["qty"])),
+                "entry_price": float(pos["avg_price"]),
+                "realized_pnl": float(pos.get("realized_pnl", 0.0)),
+                "added_at": None,
+            }
+        )
+    rows.sort(key=lambda row: row["symbol"])
+    return rows
+
+
+@router.get("/lab-positions")
+async def list_lab_positions(
+    principal=Depends(require_trader),
+    pg_pool: asyncpg.Pool = Depends(get_pg_pool),
+) -> Dict[str, Any]:
+    _, account = principal
+    if pg_pool is not None:
+        return {"positions": await PgOmsStore(pg_pool).list_lab_positions(account["id"])}
+    return {"positions": _memory_lab_rows(account["id"])}
+
+
+@router.post("/lab-positions")
+async def upsert_lab_position(
+    payload: LabPositionIn,
+    principal=Depends(require_trader),
+    pg_pool: asyncpg.Pool = Depends(get_pg_pool),
+) -> Dict[str, Any]:
+    _, account = principal
+    side = payload.side.strip().upper()
+    if side not in ("LONG", "SHORT"):
+        raise HTTPException(status_code=422, detail="side must be LONG or SHORT")
+    if pg_pool is not None:
+        row = await PgOmsStore(pg_pool).upsert_lab_position(
+            account["id"],
+            symbol=payload.symbol,
+            side=side,
+            quantity=payload.quantity,
+            entry_price=payload.entry_price,
+            exchange=payload.exchange.strip().upper() or "NSE",
+        )
+        return {"position": row}
+
+    clean = payload.symbol.strip().upper().replace("-EQ", "")
+    product_type = "LAB_LONG" if side == "LONG" else "LAB_SHORT"
+    key = (account["id"], clean, payload.exchange.strip().upper() or "NSE", product_type)
+    ledger = get_ledger()
+    existing = ledger.positions.get(key)
+    if existing and float(existing["qty"]) != 0:
+        old_qty = abs(float(existing["qty"]))
+        new_qty = old_qty + abs(payload.quantity)
+        avg = (old_qty * float(existing["avg_price"]) + abs(payload.quantity) * payload.entry_price) / new_qty
+    else:
+        new_qty = abs(payload.quantity)
+        avg = payload.entry_price
+    ledger.positions[key] = {
+        "qty": new_qty if side == "LONG" else -new_qty,
+        "avg_price": avg,
+        "realized_pnl": float(existing.get("realized_pnl", 0.0)) if existing else 0.0,
+    }
+    return {
+        "position": {
+            "id": f"{clean}-{side}",
+            "symbol": clean,
+            "exchange": key[2],
+            "side": side,
+            "quantity": round(new_qty, 6),
+            "entry_price": round(avg, 6),
+            "added_at": None,
+        }
+    }
+
+
+@router.delete("/lab-positions/{symbol}")
+async def delete_lab_position(
+    symbol: str,
+    side: Optional[str] = Query(default=None),
+    principal=Depends(require_trader),
+    pg_pool: asyncpg.Pool = Depends(get_pg_pool),
+) -> Dict[str, Any]:
+    _, account = principal
+    if pg_pool is not None:
+        removed = await PgOmsStore(pg_pool).delete_lab_position(
+            account["id"], symbol, side=side.strip().upper() if side else None
+        )
+        return {"status": "SUCCESS", "removed": removed}
+
+    clean = symbol.strip().upper().replace("-EQ", "")
+    product_types = ["LAB_LONG", "LAB_SHORT"]
+    if side and side.strip().upper() in ("LONG", "SHORT"):
+        product_types = ["LAB_LONG" if side.strip().upper() == "LONG" else "LAB_SHORT"]
+    ledger = get_ledger()
+    removed = 0
+    for product_type in product_types:
+        for exchange in ("NSE", "BSE"):
+            removed += 1 if ledger.positions.pop((account["id"], clean, exchange, product_type), None) else 0
+    return {"status": "SUCCESS", "removed": removed}
+
+
+@router.post("/lab-positions/clear")
+async def clear_lab_positions(
+    principal=Depends(require_trader),
+    pg_pool: asyncpg.Pool = Depends(get_pg_pool),
+) -> Dict[str, Any]:
+    _, account = principal
+    if pg_pool is not None:
+        removed = await PgOmsStore(pg_pool).clear_lab_positions(account["id"])
+        return {"status": "SUCCESS", "removed": removed}
+
+    ledger = get_ledger()
+    keys = [
+        key
+        for key in ledger.positions
+        if key[0] == account["id"] and key[3] in ("LAB_LONG", "LAB_SHORT")
+    ]
+    for key in keys:
+        ledger.positions.pop(key, None)
+    return {"status": "SUCCESS", "removed": len(keys)}
+
+
 @router.get("/risk/gnn-metrics", response_model=GNNRiskPayloadSchema)
 async def get_gnn_risk_metrics(
     pg_pool: asyncpg.Pool = Depends(get_pg_pool)
@@ -387,6 +532,17 @@ async def get_gnn_risk_metrics(
 
 @router.post("/risk/gnn-simulate", response_model=GNNShockResponseSchema)
 async def simulate_gnn_shock(payload: GNNShockRequestSchema) -> GNNShockResponseSchema:
+    worker_payload = await ml_client.try_worker(
+        "/v1/gnn/shock",
+        {
+            "symbol": payload.symbol,
+            "shock_percentage": payload.shock_percentage,
+            "damping": payload.damping,
+        },
+    )
+    if worker_payload is not None:
+        return GNNShockResponseSchema(**worker_payload)
+
     if gnn_engine is None:
         raise HTTPException(status_code=503, detail="GNN Engine service unavailable")
     try:

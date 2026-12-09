@@ -1,0 +1,27 @@
+# Root build context (backend/Dockerfile, ml_service/Dockerfile)
+.git
+.gitignore
+.venv
+venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/test-results
+frontend/playwright-report
+ml_service/checkpoints
+ml_service/checkpoints_backup_*
+backups
+data
+NSE-Data-bank-main
+*.docx
+*.pdf
+.env
+.env.*
+.env.staging.example

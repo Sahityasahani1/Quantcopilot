@@ -11,14 +11,13 @@ from typing import List, Dict, Any, Optional
 try:
     from ml_service.finbert_sentiment import finbert_engine
 except ImportError:
-    import sys, os
-    sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-    from ml_service.finbert_sentiment import finbert_engine
+    # The stateless gateway image intentionally ships without PyTorch/FinBERT.
+    finbert_engine = None
 
 try:
     from ml_service.sebi_policy_tracker import sebi_policy_tracker
 except ImportError:
-    from ml_service.sebi_policy_tracker import sebi_policy_tracker
+    sebi_policy_tracker = None
 
 
 TRACKED_TICKERS = [

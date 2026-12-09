@@ -54,6 +54,7 @@ from app.schemas import (
 from app.services.news_scheduler import news_scheduler
 from app.services.nse_calendar import IST_OFFSET, nse_calendar
 from app.services.yahoo_direct_db import resolve_yahoo_symbol
+from app.services import ml_client
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from ml_service.ai_audit_service import (
@@ -835,9 +836,11 @@ async def get_market_depth(symbol: str, redis_client=Depends(get_redis_client)) 
 
 @router.get("/gnn-signals", response_model=GNNContagionSignalSchema)
 async def get_gnn_signals():
-    if gnn_engine is None:
-        raise HTTPException(status_code=503, detail="GNN engine unavailable.")
-    live_payload = await asyncio.to_thread(gnn_engine.evaluate_live_market, {})
+    live_payload = await ml_client.try_worker("/v1/gnn/evaluate", {"live_quotes": []})
+    if live_payload is None:
+        if gnn_engine is None:
+            raise HTTPException(status_code=503, detail="GNN engine unavailable.")
+        live_payload = await asyncio.to_thread(gnn_engine.evaluate_live_market, [])
     nodes = live_payload.get("nodes", [])
     high_risk = live_payload.get("high_risk_nodes") or [
         n["asset_name"] for n in sorted(nodes, key=lambda x: x["risk_score"], reverse=True)[:3]

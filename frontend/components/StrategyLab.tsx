@@ -55,6 +55,26 @@ const SUPPORTED_TICKERS = [
   { symbol: "TATASTEEL", name: "Tata Steel", type: "EQUITY" }
 ];
 
+/** The DRL engine emits PPO stance names; the workstation renders the 4 base actions. */
+const normalizeDrlAction = (raw?: string): DRLActionType => {
+  switch (raw) {
+    case "BUY_LONG":
+    case "LONG":
+      return "LONG";
+    case "SELL_SHORT":
+    case "SHORT":
+      return "SHORT";
+    case "HEDGE_REDUCE":
+    case "HEDGE":
+      return "HEDGE";
+    case "HOLD_WAIT":
+    case "HOLD":
+      return "HOLD";
+    default:
+      return "HOLD";
+  }
+};
+
 export const StrategyLab: React.FC = () => {
   const { applyOmsFill, setActiveTab: setRootActiveTab } = usePortfolioStore();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
@@ -78,6 +98,7 @@ export const StrategyLab: React.FC = () => {
     orderId?: string;
   } | null>(null);
   const [isDeploying, setIsDeploying] = useState<boolean>(false);
+  const drlAction = normalizeDrlAction(drlSignal?.recommendedAction);
 
   // Fetch live signals and backtests
   const fetchStrategyData = async (symbol: string) => {
@@ -87,7 +108,16 @@ export const StrategyLab: React.FC = () => {
       const sigRes = await fetch(`${getApiBaseUrl()}/api/v1/strategy/drl-agent/${encodeURIComponent(symbol)}`);
       if (sigRes.ok) {
         const sigJson = await sigRes.json();
-        setDrlSignal(sigJson);
+        setDrlSignal({
+          ...sigJson,
+          recommendedAction: normalizeDrlAction(sigJson.recommendedAction),
+          actionDistribution: (sigJson.actionDistribution || []).map(
+            (item: { action?: string; probability: number; probPct: number; qValue: number }) => ({
+              ...item,
+              action: normalizeDrlAction(item.action),
+            }),
+          ),
+        });
       }
 
       // 2. Fetch DRL Backtest Simulation
@@ -130,7 +160,7 @@ export const StrategyLab: React.FC = () => {
 
   const handleDeploySignal = async () => {
     if (!drlSignal) return;
-    const action = drlSignal.recommendedAction;
+    const action = normalizeDrlAction(drlSignal.recommendedAction);
     if (action === "HOLD") return;
     if (action === "HEDGE") {
       setDeploymentNotification({
@@ -458,12 +488,12 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-sans text-[#A7ADA8] uppercase tracking-wider mb-1">Recommended Action</div>
-                  <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs font-semibold font-mono border ${getActionColor(drlSignal?.recommendedAction)}`}>
-                    {drlSignal?.recommendedAction === "LONG" && <TrendingUp className="h-3.5 w-3.5 text-[#42A77A]" />}
-                    {drlSignal?.recommendedAction === "SHORT" && <TrendingDown className="h-3.5 w-3.5 text-[#C45D62]" />}
-                    {drlSignal?.recommendedAction === "HEDGE" && <ShieldAlert className="h-3.5 w-3.5 text-[#B89655]" />}
-                    {drlSignal?.recommendedAction === "HOLD" && <Activity className="h-3.5 w-3.5 text-[#A7ADA8]" />}
-                    {drlSignal?.recommendedAction || "EVALUATING..."}
+                  <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs font-semibold font-mono border ${getActionColor(drlAction)}`}>
+                    {drlAction === "LONG" && <TrendingUp className="h-3.5 w-3.5 text-[#42A77A]" />}
+                    {drlAction === "SHORT" && <TrendingDown className="h-3.5 w-3.5 text-[#C45D62]" />}
+                    {drlAction === "HEDGE" && <ShieldAlert className="h-3.5 w-3.5 text-[#B89655]" />}
+                    {drlAction === "HOLD" && <Activity className="h-3.5 w-3.5 text-[#A7ADA8]" />}
+                    {drlAction || "EVALUATING..."}
                   </div>
                 </div>
 
@@ -503,7 +533,7 @@ export const StrategyLab: React.FC = () => {
               {/* Direct Deployment Button */}
               <button
                 onClick={handleDeploySignal}
-                disabled={!drlSignal || drlSignal.recommendedAction === "HOLD" || isDeploying}
+                disabled={!drlSignal || drlAction === "HOLD" || isDeploying}
                 className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] text-xs font-semibold font-sans uppercase tracking-wider py-2.5 rounded-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {isDeploying ? (

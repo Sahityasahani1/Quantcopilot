@@ -47,6 +47,31 @@ const POPULAR_NSE_TICKERS = [
 
 const LOCAL_STORAGE_KEY = "quantcopilot_lab_portfolio_v1";
 
+interface LabPositionRow {
+  id?: string;
+  symbol: string;
+  exchange?: string;
+  side?: "LONG" | "SHORT";
+  quantity: number;
+  entry_price: number;
+  added_at?: string | null;
+}
+
+const toLabPosition = (row: LabPositionRow): LabPortfolioPosition => {
+  const matched = POPULAR_NSE_TICKERS.find((t) => t.symbol === row.symbol);
+  const side = row.side === "SHORT" ? "SHORT" : "LONG";
+  return {
+    id: row.id || `${row.symbol}-${side}`,
+    symbol: row.symbol,
+    company_name: matched?.name || row.symbol,
+    exchange: row.exchange || "NSE",
+    quantity: Number(row.quantity),
+    entry_price: Number(row.entry_price),
+    side,
+    added_at: row.added_at || new Date().toISOString(),
+  };
+};
+
 export const LivePortfolioLab: React.FC = () => {
   // Positions in custom lab
   const [positions, setPositions] = useState<LabPortfolioPosition[]>([]);
@@ -73,20 +98,41 @@ export const LivePortfolioLab: React.FC = () => {
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(30); // seconds
   const [countdown, setCountdown] = useState<number>(30);
 
-  // Load positions from LocalStorage
+  // Hydrate the position book from the backend (source of truth), falling back
+  // to the localStorage cache only when the API is unreachable (offline demo).
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setPositions(parsed);
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/api/v1/portfolio/lab-positions`);
+        if (res.ok) {
+          const data = (await res.json()) as { positions?: LabPositionRow[] };
+          if (!cancelled && Array.isArray(data.positions)) {
+            setPositions(data.positions.map(toLabPosition));
+            setIsLoadedFromStorage(true);
+            return;
+          }
         }
+      } catch {
+        // Fall through to the offline cache.
       }
-    } catch {
-      // Ignore storage error
-    }
-    setIsLoadedFromStorage(true);
+      try {
+        const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as LabPositionRow[];
+          if (Array.isArray(parsed) && !cancelled) {
+            setPositions(parsed.map(toLabPosition));
+          }
+        }
+      } catch {
+        // Ignore storage error
+      }
+      if (!cancelled) setIsLoadedFromStorage(true);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Save positions to LocalStorage
@@ -176,6 +222,17 @@ export const LivePortfolioLab: React.FC = () => {
     return () => clearInterval(interval);
   }, [autoRefreshInterval, positions, selectedSymbol, fetchPortfolioBatchQuotes, fetchPickerQuote]);
 
+  const persistLabPosition = useCallback(
+    (payload: { symbol: string; side: "LONG" | "SHORT"; quantity: number; entry_price: number; exchange?: string }) => {
+      void fetch(`${getApiBaseUrl()}/api/v1/portfolio/lab-positions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exchange: "NSE", ...payload }),
+      }).catch((err) => console.error("Failed to persist lab position:", err));
+    },
+    [],
+  );
+
   // Add position handler
   const handleAddPosition = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -185,7 +242,7 @@ export const LivePortfolioLab: React.FC = () => {
     const matchedStock = POPULAR_NSE_TICKERS.find((t) => t.symbol === selectedSymbol);
 
     const newPos: LabPortfolioPosition = {
-      id: `${selectedSymbol}-${Date.now()}`,
+      id: `${selectedSymbol}-${side}`,
       symbol: selectedSymbol,
       company_name: matchedStock?.name || selectedSymbol,
       exchange: "NSE",
@@ -211,13 +268,27 @@ export const LivePortfolioLab: React.FC = () => {
       return [newPos, ...prev];
     });
 
+    persistLabPosition({
+      symbol: selectedSymbol,
+      side,
+      quantity,
+      entry_price: currentPriceToUse,
+    });
+
     setAddSuccessMessage(`Added ${quantity} qty of ${selectedSymbol} @ Rs ${currentPriceToUse}`);
     setTimeout(() => setAddSuccessMessage(null), 3000);
   };
 
   // Remove individual position
   const handleRemovePosition = (id: string) => {
+    const target = positions.find((p) => p.id === id);
     setPositions((prev) => prev.filter((p) => p.id !== id));
+    if (target) {
+      void fetch(
+        `${getApiBaseUrl()}/api/v1/portfolio/lab-positions/${encodeURIComponent(target.symbol)}?side=${target.side}`,
+        { method: "DELETE" },
+      ).catch((err) => console.error("Failed to delete lab position:", err));
+    }
   };
 
   // Clear all positions (Clean slate)
@@ -226,6 +297,9 @@ export const LivePortfolioLab: React.FC = () => {
     if (confirm("Clear all positions from Live Portfolio Lab to start with an empty slate?")) {
       setPositions([]);
       setLiveQuotes({});
+      void fetch(`${getApiBaseUrl()}/api/v1/portfolio/lab-positions/clear`, {
+        method: "POST",
+      }).catch((err) => console.error("Failed to clear lab positions:", err));
       try {
         localStorage.removeItem(LOCAL_STORAGE_KEY);
       } catch {
@@ -237,12 +311,20 @@ export const LivePortfolioLab: React.FC = () => {
   // Load sample starter portfolio
   const handleLoadSamplePositions = () => {
     const samples: LabPortfolioPosition[] = [
-      { id: "s1", symbol: "RELIANCE", company_name: "Reliance Industries", exchange: "NSE", quantity: 50, entry_price: 1180.0, side: "LONG", added_at: new Date().toISOString() },
-      { id: "s2", symbol: "TCS", company_name: "Tata Consultancy Services", exchange: "NSE", quantity: 30, entry_price: 2100.0, side: "LONG", added_at: new Date().toISOString() },
-      { id: "s3", symbol: "INFY", company_name: "Infosys Ltd", exchange: "NSE", quantity: 60, entry_price: 1015.0, side: "LONG", added_at: new Date().toISOString() },
-      { id: "s4", symbol: "TATAMOTORS", company_name: "Tata Motors Ltd", exchange: "NSE", quantity: 100, entry_price: 1040.0, side: "LONG", added_at: new Date().toISOString() }
+      { id: "RELIANCE-LONG", symbol: "RELIANCE", company_name: "Reliance Industries", exchange: "NSE", quantity: 50, entry_price: 1180.0, side: "LONG", added_at: new Date().toISOString() },
+      { id: "TCS-LONG", symbol: "TCS", company_name: "Tata Consultancy Services", exchange: "NSE", quantity: 30, entry_price: 2100.0, side: "LONG", added_at: new Date().toISOString() },
+      { id: "INFY-LONG", symbol: "INFY", company_name: "Infosys Ltd", exchange: "NSE", quantity: 60, entry_price: 1015.0, side: "LONG", added_at: new Date().toISOString() },
+      { id: "TATAMOTORS-LONG", symbol: "TATAMOTORS", company_name: "Tata Motors Ltd", exchange: "NSE", quantity: 100, entry_price: 1040.0, side: "LONG", added_at: new Date().toISOString() }
     ];
     setPositions(samples);
+    samples.forEach((sample) =>
+      persistLabPosition({
+        symbol: sample.symbol,
+        side: sample.side,
+        quantity: sample.quantity,
+        entry_price: sample.entry_price,
+      }),
+    );
   };
 
   // Compute portfolio valuation with live quotes

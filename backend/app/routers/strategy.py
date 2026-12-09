@@ -33,6 +33,7 @@ except ImportError as err:
 router: APIRouter = APIRouter(prefix="/strategy", tags=["Deep Learning & Strategy Lab"])
 
 from app.config import settings
+from app.services import ml_client
 from ml_service.ai_audit_service import SQLITE_DB_PATH, load_symbol_history_df
 
 def resolve_db_symbols(symbol: str) -> List[str]:
@@ -138,7 +139,20 @@ async def get_drl_agent_signal(symbol: str):
     """
     clean_sym = symbol.strip().upper()
     df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=100)
-    
+
+    worker_payload = await ml_client.try_worker(
+        "/v1/strategy/drl-signal",
+        {
+            "symbol": clean_sym,
+            "prices": prices,
+            "df_json": ml_client.frame_to_json(df),
+            "current_price": spot,
+            "current_position": 0.0,
+        },
+    )
+    if worker_payload is not None:
+        return DRLAgentSignalResponseSchema(**worker_payload)
+
     if drl_engine is not None:
         try:
             res = drl_engine.evaluate_live_signal(
@@ -162,7 +176,21 @@ async def run_drl_backtest(payload: DRLBacktestRequestSchema = Body(...)):
     """
     clean_sym = payload.symbol.strip().upper()
     df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=250)
-    
+
+    worker_payload = await ml_client.try_worker(
+        "/v1/strategy/drl-backtest",
+        {
+            "symbol": clean_sym,
+            "prices": prices,
+            "df_json": ml_client.frame_to_json(df),
+            "initial_capital": payload.initialCapital,
+            "leverage": payload.leverage,
+            "risk_profile": payload.riskProfile.lower(),
+        },
+    )
+    if worker_payload is not None:
+        return DRLBacktestResponseSchema(**worker_payload)
+
     if drl_engine is not None:
         try:
             res = drl_engine.simulate_backtest(
@@ -191,7 +219,19 @@ async def get_deep_forecast(
     """
     clean_sym = symbol.strip().upper()
     df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=100)
-    
+
+    worker_payload = await ml_client.try_worker(
+        "/v1/strategy/deep-forecast",
+        {
+            "symbol": clean_sym,
+            "prices": prices,
+            "df_json": ml_client.frame_to_json(df),
+            "timeframe_secs": 300,
+        },
+    )
+    if worker_payload is not None:
+        return DeepForecastResponseSchema(**worker_payload)
+
     if forecaster_engine is not None:
         try:
             res = forecaster_engine.forecast(

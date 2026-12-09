@@ -164,6 +164,12 @@ def test_deep_forecaster_and_drl_schema_compliance():
     for pt in parsed_fc.trajectory:
         assert pt.lowerConfidence95 <= pt.lowerConfidence80 <= pt.basePrice <= pt.upperConfidence80 <= pt.upperConfidence95
 
+    # The live endpoint does not pass a discretionary target; every point must
+    # still carry a numeric goal path (regression: goalPathPrice=None -> HTTP 503).
+    fc_default = eng.forecast("RELIANCE", df["Close"].tolist(), df=df, timeframe_secs=86400)
+    parsed_default = DeepForecastResponseSchema(**fc_default)
+    assert all(pt.goalPathPrice == pt.basePrice for pt in parsed_default.trajectory)
+
     sim = DRLExecutionSimulator()
     sig = sim.evaluate_live_signal("RELIANCE", df["Close"].tolist(), df=df)
     Deep_DRL = DRLAgentSignalResponseSchema(**sig)

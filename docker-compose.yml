@@ -46,10 +46,12 @@ services:
 
   api_gateway:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      DATA_STRICT_MODE: ${DATA_STRICT_MODE:-false}
       SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-secret-change-in-prod}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -59,13 +61,27 @@ services:
       REDIS_URL: redis://redis:6379/0
       MLFLOW_TRACKING_URI: http://mlflow:5000
       ML_WORKER_URL: http://ml_worker:8100
+      ML_WORKER_TIMEOUT_SECS: ${ML_WORKER_TIMEOUT_SECS:-10}
     ports:
       - "8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
     depends_on:
       timescaledb:
         condition: service_healthy
       redis:
         condition: service_healthy
+      ml_worker:
+        condition: service_started
 
   ml_worker:
     build:
@@ -73,8 +89,21 @@ services:
       dockerfile: ml_service/Dockerfile
     environment:
       ML_WORKER_PORT: 8100
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATA_STRICT_MODE: ${DATA_STRICT_MODE:-false}
     ports:
       - "8100:8100"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/live', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
     volumes:
       - ./ml_service/checkpoints:/app/ml_service/checkpoints:ro
     depends_on:
@@ -91,6 +120,12 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       DATA_STRICT_MODE: ${DATA_STRICT_MODE:-false}
       FEED_MODE: ${FEED_MODE:-SIMULATOR}
+      KITE_API_KEY: ${KITE_API_KEY:-}
+      KITE_API_SECRET: ${KITE_API_SECRET:-}
+      KITE_ACCESS_TOKEN: ${KITE_ACCESS_TOKEN:-}
+      DHAN_CLIENT_ID: ${DHAN_CLIENT_ID:-}
+      DHAN_ACCESS_TOKEN: ${DHAN_ACCESS_TOKEN:-}
+      FEED_SYMBOLS: ${FEED_SYMBOLS:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK}
     depends_on:
       redis:
         condition: service_healthy

@@ -1,0 +1,10 @@
+{
+  "evaluated_at": "2026-12-09T05:56:56.331013+00:00",
+  "gates_passed": true,
+  "no_regression": true,
+  "promote": true,
+  "candidate_ic": 0.041046,
+  "baseline_ic": 0.041046,
+  "candidate_sharpe": 1.2695,
+  "baseline_sharpe": 1.2695
+}

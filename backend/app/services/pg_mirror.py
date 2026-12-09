@@ -62,11 +62,11 @@ async def mirror_order(ledger: TradingLedger, order: Dict[str, Any]) -> None:
                     """
                     INSERT INTO orders (
                         id, client_order_id, account_id, symbol, exchange, segment, product_type,
-                        side, order_type, qty, filled_qty, limit_price, stop_loss_price, target_price,
+                        side, order_type, qty, filled_qty, limit_price, ltp, stop_loss_price, target_price,
                         status, algo_id, strategy_version, signal_id, order_source,
                         rejection_reason, rejection_rule, broker_order_id
                     ) VALUES (
-                        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
+                        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23
                     )
                     ON CONFLICT (id) DO UPDATE SET
                         status = EXCLUDED.status,
@@ -79,7 +79,7 @@ async def mirror_order(ledger: TradingLedger, order: Dict[str, Any]) -> None:
                     order["id"], order["client_order_id"], order["account_id"], order["symbol"],
                     order["exchange"], order["segment"], order["product_type"], order["side"],
                     order["order_type"], order["qty"], order["filled_qty"], order["limit_price"],
-                    order["stop_loss_price"], order["target_price"], order["status"],
+                    order["ltp"], order["stop_loss_price"], order["target_price"], order["status"],
                     order["algo_id"], order["strategy_version"], order["signal_id"],
                     order["order_source"], order["rejection_reason"], order["rejection_rule"],
                     order["broker_order_id"],
@@ -238,7 +238,7 @@ async def hydrate_ledger() -> None:
             orders = await conn.fetch(
                 """
                 SELECT id, client_order_id, account_id, symbol, exchange, segment, product_type,
-                       side, order_type, qty, filled_qty, limit_price, stop_loss_price, target_price,
+                       side, order_type, qty, filled_qty, limit_price, ltp, stop_loss_price, target_price,
                        status, algo_id, strategy_version, signal_id, order_source,
                        rejection_reason, rejection_rule, broker_order_id,
                        EXTRACT(EPOCH FROM created_at) AS created_at,
@@ -289,7 +289,7 @@ async def hydrate_ledger() -> None:
             }
         for row in orders:
             rec = dict(row)
-            rec["ltp"] = float(rec.get("limit_price") or 0.0)
+            rec["ltp"] = float(rec.get("ltp") or rec.get("limit_price") or 0.0)
             rec["spread_pct"] = 0.0
             rec["l1_depth_empty"] = False
             rec["amo"] = False

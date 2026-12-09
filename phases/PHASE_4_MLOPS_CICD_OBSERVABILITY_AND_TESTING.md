@@ -101,28 +101,32 @@
 
 ---
 
-## Phase 4 Implementation Status (2026-12-08)
+## Phase 4 Implementation Status (2026-12-09)
 
 | Task | Status | Evidence / Remaining Work |
 |---|---|---|
-| **P4-01** Decouple ML inference worker | 🟡 Partial | `ml_service/worker.py` exposes `/health/live`, `/health/ready`, `/v1/models` (artifact hashes) and fails closed (`501`) on `/v1/infer`; `ml_service/Dockerfile` added. Remaining: export Torch/TFT/GNN/PPO/FinBERT to ONNX and implement real inference |
-| **P4-02** TimescaleDB / feed decoupling | 🟡 Partial | `docker-compose.yml` provisions TimescaleDB + Redis; feed worker and hypertable migration remain |
-| **P4-03** Containerization | 🟡 Partial | `backend/Dockerfile`, `frontend/Dockerfile`, `ml_service/Dockerfile`, `docker-compose.yml` (timescaledb, redis, mlflow, api_gateway, ml_worker, frontend). Remaining: K8s/Helm manifests and the 10-container parity target |
-| **P4-04** Test pyramid & model gates | 🟡 Partial | `ml_service/tests/test_model_gates.py` (locked accuracy gate) + `ml_service/tests/test_worker.py` (4 tests). Remaining: `vitest`, Playwright E2E, Locust load tests, coverage `>= 85%` |
-| **P4-05** GitHub Actions CI/CD | 🟡 Partial | `.github/workflows/ci.yml` runs ruff (`E9,F63,F7,F82`), bandit (fail on high), `pytest backend/tests ml_service/tests`, locked model gate (when artifacts exist), frontend `tsc --noEmit` + `next build`, and Docker image builds. Remaining: mypy, coverage threshold, vitest/Playwright, Trivy, and `cd.yml` |
-| **P4-06** Observability & drift alerts | ❌ Not started | Needs `structlog`/OpenTelemetry, Prometheus metrics, Grafana dashboards/alerts, and the shadow-retrain DAG |
+| **P4-01** Decouple ML inference worker | 🟡 Partial | `ml_service/export_onnx.py` exports `temporal_forecaster.onnx`, `drl_agent.onnx`, and `causal_gat.onnx` (`< 1e-4` parity vs PyTorch); `ml_service/worker.py` runs real `/v1/infer` ONNX sessions (`501` if absent) and `/v1/strategy/*` + `/v1/gnn/*` RPC endpoints delegated via `ML_WORKER_URL`. Remaining: switch `/v1/strategy/*` & `/v1/gnn/*` frames fully onto pure ONNX Runtime without PyTorch in worker runtime |
+| **P4-02** TimescaleDB / feed decoupling | Partial | Compose provisions TimescaleDB + Redis; Alembic `0002_timescaledb_hypertables`; `feed_worker` and `scheduler_worker` are separate containers. Remaining: live-broker soak |
+| **P4-03** Containerization | Partial (code-complete) | `backend/Dockerfile` (repo-root context, no PyTorch), `ml_service/Dockerfile`, `frontend/Dockerfile`, and a 10-service `docker-compose.yml` with healthchecks. Remaining: boot/parity run on a Docker host |
+| **P4-04** Test pyramid & model gates | Partial | Locked model gate **11/11**; Vitest **3/3**; Playwright **5/5** (TRL 6 flow + auth smoke) authenticated flow; Locust hub + ML profiles and `scripts/check_locust_sla.py`. Remaining: coverage `>=85%` |
+| **P4-05** GitHub Actions CI/CD | Partial | CI runs ruff, bandit, pytest, model gate, Vitest, `tsc`, Next build, Playwright, both images, compose validation and Trivy. Remaining: a green hosted run + `cd.yml` |
+| **P4-06** Observability & drift alerts | Partial | Prometheus scrape config, Grafana datasource/dashboard, and FeedStale/CQR/RankIC/5xx alerts exist. Remaining: OpenTelemetry/structlog wiring and the shadow-retrain DAG |
 
 ### Verified locally
 
 | Check | Command | Result |
 |---|---|---|
-| Full backend + ML suite | `pytest backend/tests ml_service/tests -q` | **67 passed** |
+| Full backend + ML suite | `pytest backend/tests ml_service/tests -q` (with local PG18 `TRL6_TEST_DATABASE_URL`) | **85 passed, 0 skipped** |
 | Locked accuracy gate | `python -m ml_service.tests.test_model_gates` | **11/11 PASS**, exit `0` |
 | Lint | `ruff check backend/app ml_service --select E9,F63,F7,F82` | **All checks passed** |
 | SAST (high severity) | `bandit -q -r backend/app ml_service -x ml_service/tests -lll` | **0 high**, exit `0` |
 | Frontend | `npx tsc --noEmit` + `npm run build` | **PASS** (Next 16.3.0, static routes `/`, `/fno`) |
 | Compose / workflow YAML | `yaml.safe_load` on `docker-compose.yml`, `.github/workflows/ci.yml` | **valid** |
-| Alembic revision graph | `alembic -c alembic.ini heads` (from `backend/`) | `0001_phase3_oms_auth (head)` |
+| Playwright TRL 6 flow | `npx playwright test e2e/trl6.spec.ts` | **4 passed** |
+| Frontend unit tests | `npm test` (Vitest) | **3 passed** |
+| Redis kill-switch state | `test_trl6_state.py` | **passed** |
+| PG multi-worker & restore parity | `alembic upgrade/downgrade/upgrade` + `TRL6_TEST_DATABASE_URL=... pytest` + `pg_dump`/`pg_restore` | **passed on local PG18 (`0003_orders_ltp`, `PARITY_OK=True`)** |
+| Alembic revision graph | `alembic -c alembic.ini heads` (from `backend/`) | `0003_orders_ltp (head)` |
 
 > **Artifact note:** `.gitignore` excludes `*.pt`, `*.onnx`, `*.pkl`, so CI skips the locked model gate unless trained checkpoints are supplied as a build artifact (the GitHub Actions workflow emits a warning instead of failing when the report is absent).
 

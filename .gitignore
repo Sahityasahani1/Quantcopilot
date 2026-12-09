@@ -13,6 +13,8 @@ frontend/npm-debug.log*
 frontend/yarn-debug.log*
 frontend/yarn-error.log*
 frontend/.pnpm-debug.log*
+frontend/test-results/
+frontend/playwright-report/
 
 node_modules/
 .next/
@@ -102,6 +104,7 @@ yarn-error.log*
 *.sqlite3
 *.db
 *.log
+backups/
 
 # Temporary Docs & Training Logs
 *.docx

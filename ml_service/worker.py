@@ -57,6 +57,42 @@ class InferRequest(BaseModel):
     inputs: Dict[str, Any] = {}
 
 
+class FrameDrivenRequest(BaseModel):
+    """Common payload for price/DataFrame driven model calls."""
+
+    symbol: str
+    prices: List[float]
+    df_json: Optional[str] = None
+
+
+class DRLSignalRequest(FrameDrivenRequest):
+    current_position: float = 0.0
+    current_price: Optional[float] = None
+
+
+class DRLBacktestRequest(FrameDrivenRequest):
+    initial_capital: float = 100000.0
+    leverage: float = 1.0
+    risk_profile: str = "balanced"
+    commission_bps: float = 4.5
+    slippage_bps: float = 5.0
+    allow_short: bool = True
+
+
+class DeepForecastRequest(FrameDrivenRequest):
+    timeframe_secs: int = 300
+
+
+class GnnEvaluateRequest(BaseModel):
+    live_quotes: List[Dict[str, Any]] = []
+
+
+class GnnShockRequest(BaseModel):
+    symbol: str
+    shock_percentage: float
+    damping: float = 0.82
+
+
 def _path(name: str) -> str:
     return os.path.join(CHECKPOINTS_DIR, name)
 
@@ -82,7 +118,17 @@ def _get_session(model_key: str):
     if sess is None:
         import onnxruntime as ort
 
-        sess = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
+        # Small tabular/sequence models are faster under concurrent load with a
+        # single intra-op thread; the default all-core pool thrashes when several
+        # requests arrive together. Override for large models via env.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = int(os.getenv("ML_ONNX_INTRA_OP_THREADS", "1"))
+        options.inter_op_num_threads = 1
+        sess = ort.InferenceSession(
+            onnx_path,
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        )
         _SESSIONS[onnx_path] = sess
     return sess, onnx_path
 
@@ -146,6 +192,101 @@ def infer(body: InferRequest) -> Dict[str, Any]:
         "latency_ms": round(latency_ms, 3),
         "outputs": {name: arr.tolist() for name, arr in zip(out_names, raw_outputs)},
     }
+
+
+def _frame_from_json(payload: Optional[str]):
+    if not payload:
+        return None
+    import io
+
+    import pandas as pd
+
+    return pd.read_json(io.StringIO(payload), orient="split")
+
+
+def _engine_errors(exc: Exception):
+    raise HTTPException(status_code=503, detail=f"ML engine failed: {exc}") from exc
+
+
+@app.post("/v1/strategy/drl-signal")
+def drl_signal(body: DRLSignalRequest) -> Dict[str, Any]:
+    from ml_service.drl_policy import drl_engine
+
+    try:
+        return drl_engine.evaluate_live_signal(
+            body.symbol,
+            body.prices,
+            current_position=body.current_position,
+            df=_frame_from_json(body.df_json),
+            current_price=body.current_price,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover - engine/runtime specific
+        _engine_errors(exc)
+
+
+@app.post("/v1/strategy/drl-backtest")
+def drl_backtest(body: DRLBacktestRequest) -> Dict[str, Any]:
+    from ml_service.drl_policy import drl_engine
+
+    try:
+        return drl_engine.simulate_backtest(
+            symbol=body.symbol,
+            prices=body.prices,
+            df=_frame_from_json(body.df_json),
+            initial_capital=body.initial_capital,
+            leverage=body.leverage,
+            risk_profile=body.risk_profile,
+            commission_bps=body.commission_bps,
+            slippage_bps=body.slippage_bps,
+            allow_short=body.allow_short,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover
+        _engine_errors(exc)
+
+
+@app.post("/v1/strategy/deep-forecast")
+def deep_forecast(body: DeepForecastRequest) -> Dict[str, Any]:
+    from ml_service.deep_forecaster import forecaster_engine
+
+    try:
+        return forecaster_engine.forecast(
+            symbol=body.symbol,
+            prices=body.prices,
+            df=_frame_from_json(body.df_json),
+            timeframe_secs=body.timeframe_secs,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover
+        _engine_errors(exc)
+
+
+@app.post("/v1/gnn/evaluate")
+def gnn_evaluate(body: GnnEvaluateRequest) -> Dict[str, Any]:
+    from ml_service.gnn_engine import gnn_engine
+
+    try:
+        return gnn_engine.evaluate_live_market(body.live_quotes)
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover
+        _engine_errors(exc)
+
+
+@app.post("/v1/gnn/shock")
+def gnn_shock(body: GnnShockRequest) -> Dict[str, Any]:
+    from ml_service.gnn_engine import gnn_engine
+
+    try:
+        return gnn_engine.simulate_shock(body.symbol, body.shock_percentage, body.damping)
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover
+        _engine_errors(exc)
 
 
 @app.get("/metrics", response_class=PlainTextResponse)

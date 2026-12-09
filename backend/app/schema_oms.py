@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS orders (
     qty DOUBLE PRECISION NOT NULL,
     filled_qty DOUBLE PRECISION NOT NULL DEFAULT 0,
     limit_price DOUBLE PRECISION,
+    ltp DOUBLE PRECISION,
     trigger_price DOUBLE PRECISION,
     stop_loss_price DOUBLE PRECISION,
     target_price DOUBLE PRECISION,
@@ -66,6 +67,9 @@ CREATE TABLE IF NOT EXISTS orders (
     CONSTRAINT uq_account_client_order UNIQUE (account_id, client_order_id)
 );
 CREATE INDEX IF NOT EXISTS idx_orders_account_status ON orders (account_id, status);
+
+-- Idempotent upgrade for databases created before TRL 6.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ltp DOUBLE PRECISION;
 
 CREATE TABLE IF NOT EXISTS executions (
     id TEXT PRIMARY KEY,

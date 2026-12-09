@@ -1,4 +1,8 @@
-"""Order placement, blotter, and single-order lookup. All reads are account-scoped."""
+"""Order placement, blotter, and single-order lookup. All reads are account-scoped.
+
+PostgreSQL is the source of truth whenever it is connected (multi-worker safe).
+The in-process ledger remains the fallback for tests and single-node dev.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +11,13 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.database import get_pg_pool
 from app.routers.auth import require_trader
+from app.services import kill_switch
 from app.services.ledger import get_ledger
-from app.services.oms import OrderService
+from app.services.oms import OrderService, resolve_session_open
 from app.services.pg_mirror import mirror_audit_tail, mirror_order
+from app.services.pg_oms_store import PgOmsStore
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
@@ -72,13 +79,49 @@ async def place_order(
 ) -> Dict[str, Any]:
     user, account = principal
     ledger = get_ledger()
+    payload = body.model_dump()
+    session_open = resolve_session_open()
+    account_id = account["id"]
+
+    # Cross-worker kill-switch latch. The fallback keeps single-worker dev honest.
+    local_halted = bool(ledger.risk.get(account_id, {}).get("trading_halted", False))
+    halted = await kill_switch.is_halted(account_id, fallback=local_halted)
+
+    # Cross-worker 10 OPS sliding window.
+    if not await kill_switch.consume_ops(account_id):
+        raise HTTPException(status_code=429, detail="Order rate exceeds 10 orders per second.")
+
+    pool = await get_pg_pool()
+    if pool is not None:
+        try:
+            order = await PgOmsStore(pool).place_order(
+                account_id,
+                payload,
+                actor_id=user["id"],
+                session_open=session_open,
+                ip_address=request.client.host if request.client else None,
+                redis_halted=halted,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        # Keep the local ledger coherent for code paths that still read it.
+        ledger.orders[order["id"]] = order
+        if halted:
+            ledger.risk.setdefault(account_id, {})["trading_halted"] = True
+        return _public_order(order)
+
     audit_before = len(ledger.audit)
+    if halted:
+        ledger.risk.setdefault(account_id, {})["trading_halted"] = True
     service = OrderService(ledger)
     try:
         order = service.place_order(
             account,
-            body.model_dump(),
+            payload,
             actor_id=user["id"],
+            session_open=session_open,
             ip_address=request.client.host if request.client else None,
         )
     except ValueError as exc:
@@ -91,7 +134,16 @@ async def place_order(
 @router.get("")
 async def list_orders(principal=Depends(require_trader)) -> Dict[str, Any]:
     _, account = principal
-    rows = [_public_order(order) for order in get_ledger().orders.values() if order["account_id"] == account["id"]]
+    pool = await get_pg_pool()
+    if pool is not None:
+        orders = await PgOmsStore(pool).list_orders(account["id"])
+        return {"orders": [_public_order(order) for order in orders]}
+
+    rows = [
+        _public_order(order)
+        for order in get_ledger().orders.values()
+        if order["account_id"] == account["id"]
+    ]
     rows.sort(key=lambda row: row["id"])
     return {"orders": rows}
 
@@ -99,6 +151,13 @@ async def list_orders(principal=Depends(require_trader)) -> Dict[str, Any]:
 @router.get("/{order_id}")
 async def get_order(order_id: str, principal=Depends(require_trader)) -> Dict[str, Any]:
     _, account = principal
+    pool = await get_pg_pool()
+    if pool is not None:
+        order = await PgOmsStore(pool).get_order(account["id"], order_id)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Order not found.")
+        return _public_order(order)
+
     order = get_ledger().orders.get(order_id)
     if order is None or order["account_id"] != account["id"]:
         raise HTTPException(status_code=404, detail="Order not found.")

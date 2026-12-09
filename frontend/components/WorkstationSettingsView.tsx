@@ -210,6 +210,7 @@ export const WorkstationSettingsView: React.FC = () => {
                 max="6.0"
                 step="0.5"
                 value={varThreshold}
+                disabled={isLoading}
                 onChange={(e) => setVarThreshold(parseFloat(e.target.value))}
                 className="w-full accent-[#159570] cursor-pointer bg-[#0C100F]"
               />
@@ -221,6 +222,7 @@ export const WorkstationSettingsView: React.FC = () => {
               </label>
               <select
                 value={gnnSensitivity}
+                disabled={isLoading}
                 onChange={(e) => setGnnSensitivity(e.target.value as GnnSensitivity)}
                 className="w-full bg-[#0C100F] border border-white/[0.065] rounded-sm p-2 text-[#F2F0E8] focus:outline-none focus:border-[#159570] font-sans text-xs"
               >
@@ -241,6 +243,7 @@ export const WorkstationSettingsView: React.FC = () => {
                 max="10.0"
                 step="1.0"
                 value={drawdownAlert}
+                disabled={isLoading}
                 onChange={(e) => setDrawdownAlert(parseFloat(e.target.value))}
                 className="w-full accent-[#C45D62] cursor-pointer bg-[#0C100F]"
               />
@@ -254,6 +257,7 @@ export const WorkstationSettingsView: React.FC = () => {
                   min={1000}
                   step={50000}
                   value={maxOrderNotional}
+                  disabled={isLoading}
                   onChange={(e) => setMaxOrderNotional(Math.max(1000, Number(e.target.value)))}
                   className="w-full bg-[#0C100F] border border-white/[0.065] rounded-sm p-2 text-[#F2F0E8] font-mono text-xs focus:outline-none focus:border-[#159570]"
                 />
@@ -265,6 +269,7 @@ export const WorkstationSettingsView: React.FC = () => {
                   min={1}
                   max={200}
                   value={maxOpenPositions}
+                  disabled={isLoading}
                   onChange={(e) => setMaxOpenPositions(Math.max(1, Number(e.target.value)))}
                   className="w-full bg-[#0C100F] border border-white/[0.065] rounded-sm p-2 text-[#F2F0E8] font-mono text-xs focus:outline-none focus:border-[#159570]"
                 />
@@ -275,6 +280,7 @@ export const WorkstationSettingsView: React.FC = () => {
               <span className="text-[#A7ADA8] font-medium font-sans">Auto-Hedge via Index Put Options:</span>
               <button
                 onClick={() => setAutoHedgeEnabled(!autoHedgeEnabled)}
+                disabled={isLoading}
                 className={`w-11 h-6 rounded-full transition-colors flex items-center px-0.5 ${autoHedgeEnabled ? "bg-[#159570]" : "bg-[#0C100F] border border-white/[0.065]"}`}
               >
                 <div className={`w-5 h-5 rounded-full bg-[#F2F0E8] transition-transform ${autoHedgeEnabled ? "translate-x-5" : "translate-x-0"}`} />

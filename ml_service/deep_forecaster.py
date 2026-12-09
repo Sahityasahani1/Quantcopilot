@@ -440,7 +440,9 @@ class DeepForecasterEngine:
 
             bull_p = max(base_p, 0.5 * (base_p + hi80_p))
             bear_p = min(base_p, 0.5 * (base_p + lo80_p))
-            goal_p = None
+            # Without an explicit target the goal path is the base trajectory; the
+            # response schema requires a numeric value for every point.
+            goal_p = round(base_p, 2)
             if target_return_pct is not None:
                 frac = float(step) / float(self.horizon)
                 goal_p = round(curr_price * (1.0 + (float(target_return_pct) / 100.0) * frac), 2)

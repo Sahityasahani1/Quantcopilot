@@ -1,6 +1,8 @@
 from typing import Optional
 import asyncpg
 import redis.asyncio as aioredis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from app.config import settings
 from app.db_init import initialize_database_schema
 
@@ -30,7 +32,11 @@ async def init_db_pools() -> None:
         db_state.redis_pool = aioredis.from_url(
             settings.REDIS_URL,
             encoding="utf-8",
-            decode_responses=True
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+            retry=Retry(NoBackoff(), 0),
+            health_check_interval=30,
         )
     except Exception:
         db_state.redis_pool = None

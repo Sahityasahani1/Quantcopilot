@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Dict, Any
+import asyncio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
@@ -55,10 +56,25 @@ app.include_router(websocket.router)
 async def health_check() -> SystemHealthSchema:
     pg_pool = await get_pg_pool()
     redis_client = await get_redis_client()
+
+    postgres_connected = False
+    if pg_pool is not None:
+        try:
+            postgres_connected = int(await asyncio.wait_for(pg_pool.fetchval("SELECT 1"), timeout=1.5)) == 1
+        except Exception:
+            postgres_connected = False
+
+    redis_connected = False
+    if redis_client is not None:
+        try:
+            redis_connected = bool(await asyncio.wait_for(redis_client.ping(), timeout=1.5))
+        except Exception:
+            redis_connected = False
+
     return SystemHealthSchema(
-        status="HEALTHY",
-        postgres_connected=pg_pool is not None,
-        redis_connected=redis_client is not None,
+        status="HEALTHY" if postgres_connected and redis_connected else "DEGRADED",
+        postgres_connected=postgres_connected,
+        redis_connected=redis_connected,
         version=settings.VERSION
     )
 

@@ -102,8 +102,24 @@ Execute these 10 highest-leverage items in order before touching model hyperpara
 | **Phase 0** — Critical fixes & data hygiene | ✅ Complete | Hygiene, leakage and options-math suites green; unadjusted split drops removed |
 | **Phase 1** — Accuracy maximization & ML overhaul | ✅ Complete | `python -m ml_service.eval_oos` → **11/11 PASS** (`IC 0.0410`, `ICIR 0.6561`, `DirAcc 51.15% / 52.99% / 56.21%` vs drift base, `CQR 81.83% / 95.61%`, `DRL max action 37.59%`, `Sharpe 1.2695`, `DSR z 2.7987`) |
 | **Phase 2** — Real feeds, Greeks, GNN & portfolio risk | ✅ Complete (offline) | `python -m ml_service.eval_gnn` → **4/4 PASS** (trained `causal_gat.pt`, vol RMSE `12.18%`, tail AUROC `0.7352`, monotonic shock response) |
-| **Phase 3** — OMS, RMS, auth & multi-tenancy | ✅ Backend gates + UI wiring (hydration pending) | `test_phase3_auth_tenant.py` **8 passed**, `test_phase3_oms.py` **5 passed**, `test_phase3_rms.py` **6 passed**, `test_phase3_api_contract.py` **2 passed**; Alembic `0001_phase3_oms_auth`; auth/session UI via `AuthGate`; order modal, Strategy Lab, risk settings/kill switch and Order Blotter wired through `/api/v1/orders` + `/api/v1/risk`. Remaining: PostgreSQL ledger hydration and multi-account `LivePortfolioLab` |
-| **Phase 4** — MLOps, CI/CD & observability | 🟡 In progress | `pytest backend/tests ml_service/tests` **67 passed**; locked model gate **11/11 PASS**; ruff clean; bandit 0 high; frontend `tsc` + `next build` pass; CI workflow + Dockerfiles + 6-service compose + honest ML worker added. Remaining: ONNX inference export, K8s/Helm, vitest/Playwright/Locust, structlog/Prometheus/Grafana/OTel, shadow-retrain DAG |
+| **Phase 3** - OMS, RMS, auth & multi-tenancy | Complete (PG/Redis multi-worker) | `test_phase3_auth_tenant.py` **8**, `test_phase3_oms.py` **5**, `test_phase3_rms.py` **6**, `test_phase3_api_contract.py` **2**, `test_trl6_state.py` Redis/OMS/lab drills; Alembic `0001`-`0003`; transactional PG OMS hydration, Redis kill-switch + 10 OPS window, account-scoped lab book API. PG integration drill is opt-in via `TRL6_TEST_DATABASE_URL` |
+| **Phase 4** - MLOps, CI/CD & observability | TRL 6 code-complete; infra sign-off pending | `pytest backend/tests ml_service/tests` **84 passed, 1 skipped**; Playwright **5/5** (TRL 6 flow + auth smoke); Vitest **3/3**; `tsc` + `next build`; ruff/bandit clean; 10-service compose; Alembic `0003`; ONNX fail-closed worker + gateway RPC. Remaining: Docker host, live Kite/Dhan keys, 200-user soak, PG backup/restore drill |
 
 > **Verification commands** are listed in each phase's *Implementation Status* section. All Phase 1–4 code changes are currently uncommitted on branch `portal-integration`.
 
+
+---
+
+## 8. TRL 6 Status (2026-12-09)
+
+The repository implements the full TRL 6 code surface. Local evidence is recorded in
+[TRL_6_SIGNOFF.md](./TRL_6_SIGNOFF.md). Infrastructure-only gates are explicitly marked
+pending rather than claimed:
+
+| Workstream | Status |
+|---|---|
+| T6-01 Clean-env CI | Workflow expanded (backend, frontend, Playwright, two images, Trivy); awaiting a GitHub Actions run |
+| T6-02 Gateway decoupling | Done: PyTorch-free gateway image, `ML_WORKER_URL` RPC, frame-driven model payloads, fail-closed worker (`501` without ONNX) |
+| T6-03 Multi-worker state | Done: transactional PG OMS/RMS/audit hydration, Redis kill-switch + OPS window, PG auth read-through, lab-book API + UI sync |
+| T6-04 10-container staging | Compose, TimescaleDB hypertables, feed/scheduler workers, healthchecks, Prometheus/Grafana alerts are in place; boot/soak requires Docker + live credentials |
+| T6-05 E2E / load / drills | Playwright auth+OMS+kill-switch flow **5/5**, Locust profiles + SLA checker + backup/restore parity scripts added; 200-user soak and restore drill remain infra-gated |
