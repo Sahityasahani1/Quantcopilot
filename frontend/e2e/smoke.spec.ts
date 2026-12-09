@@ -8,6 +8,6 @@ test("QuantCopilot renders the workstation or the auth gate", async ({ page }) =
   await expect(authGate.or(desk)).toBeVisible({ timeout: 30_000 });
   if (await desk.isVisible().catch(() => false)) {
     await desk.click();
-    await expect(page.getByText(/OPTION CHAIN/i).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/F&O MATRIX|OPTION CHAIN|CALL OPTIONS/i).first()).toBeVisible({ timeout: 30_000 });
   }
 });

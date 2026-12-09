@@ -23,6 +23,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.config import settings
 from app.database import get_redis_client
+from app.services.live_market_service import live_market_service
 
 router: APIRouter = APIRouter(tags=["WebSockets"])
 logger = logging.getLogger("websocket_feed")
@@ -39,6 +40,13 @@ class ConnectionManager:
         self.live_state: Dict[str, Dict[str, Any]] = {}
         self.broadcaster_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
+
+        # Bootstrap state from cached quotes only when strict mode is disabled.
+        if not settings.DATA_STRICT_MODE:
+            try:
+                self.update_from_live_service()
+            except Exception as exc:  # pragma: no cover - defensive bootstrap
+                logger.debug(f"Live market bootstrap unavailable: {exc}")
 
     async def start_redis_consumer(self) -> None:
         if self.broadcaster_task is None or self.broadcaster_task.done():
@@ -76,6 +84,43 @@ class ConnectionManager:
         except Exception as exc:
             logger.debug(f"Redis hash hydration unavailable: {exc}")
 
+    def update_from_live_service(self) -> None:
+        """Merge cached quotes from live market service into live state."""
+        fresh_tickers = live_market_service.get_cached_tickers()
+        for t in fresh_tickers:
+            sym = t.symbol
+            payload = t.model_dump()
+            payload.setdefault("data_source", "disk_quote_cache")
+            if payload.get("data_source") in (None, "", "yfinance", "yahoo"):
+                payload["data_source"] = "disk_quote_cache"
+            if sym in self.live_state:
+                self.live_state[sym].update(payload)
+            else:
+                self.live_state[sym] = payload
+
+    async def broadcast(self, message: Dict[str, Any]) -> None:
+        payload = json.dumps(message, default=str)
+        disconnected: List[WebSocket] = []
+        for connection in list(self.active_connections):
+            try:
+                await connection.send_text(payload)
+            except Exception:
+                disconnected.append(connection)
+        for conn in disconnected:
+            self.disconnect(conn)
+
+    async def sync_live_quotes_to_clients(self) -> None:
+        self.update_from_live_service()
+        if self.active_connections:
+            snapshot = {
+                "type": "INITIAL_SNAPSHOT",
+                "tickers": list(self.live_state.values()),
+                "is_simulated": any(bool(t.get("is_simulated")) for t in self.live_state.values()),
+                "data_source": "live_market_service",
+                "timestamp": time.time(),
+            }
+            await self.broadcast(snapshot)
+
     async def connect(self, websocket: WebSocket) -> bool:
         try:
             await websocket.accept()
@@ -87,6 +132,7 @@ class ConnectionManager:
 
         if not self.live_state:
             await self._hydrate_from_redis()
+        self.update_from_live_service()
 
         await self.start_redis_consumer()
 
@@ -98,7 +144,7 @@ class ConnectionManager:
             "timestamp": time.time(),
         }
         try:
-            await websocket.send_text(json.dumps(snapshot))
+            await websocket.send_text(json.dumps(snapshot, default=str))
         except Exception:
             pass
         return True
@@ -127,7 +173,7 @@ class ConnectionManager:
             "type": "TICK",
             "ticker": tick,
             "timestamp": time.time(),
-        })
+        }, default=str)
         disconnected: List[WebSocket] = []
         for connection in list(self.active_connections):
             subs = self.subscribed_symbols.get(connection, set())
@@ -209,22 +255,35 @@ class ConnectionManager:
 
 
 manager: ConnectionManager = ConnectionManager()
+connection_manager: ConnectionManager = manager
 
 
+def _authorize_websocket(websocket: WebSocket) -> bool:
+    """Validate the WS ticket/bearer token when auth is enabled."""
+    if not settings.AUTH_REQUIRED:
+        return True
+
+    from app.auth.security import AuthError, decode_token
+
+    ticket = websocket.query_params.get("ticket")
+    bearer = websocket.headers.get("authorization", "")
+    token = ticket or (bearer.split(" ", 1)[1].strip() if bearer.lower().startswith("bearer ") else "")
+    expected = "ws" if ticket else "access"
+    try:
+        decode_token(token, expected_type=expected)
+        return True
+    except (AuthError, Exception):
+        return False
+
+
+@router.websocket("/ws")
 @router.websocket("/ws/live-feed")
+@router.websocket("/api/v1/ws")
+@router.websocket("/api/v1/ws/live-feed")
 async def websocket_live_feed(websocket: WebSocket) -> None:
-    if settings.AUTH_REQUIRED:
-        from app.auth.security import AuthError, decode_token
-
-        ticket = websocket.query_params.get("ticket")
-        bearer = websocket.headers.get("authorization", "")
-        token = ticket or (bearer.split(" ", 1)[1].strip() if bearer.lower().startswith("bearer ") else "")
-        expected = "ws" if ticket else "access"
-        try:
-            decode_token(token, expected_type=expected)
-        except (AuthError, Exception):
-            await websocket.close(code=1008)
-            return
+    if not _authorize_websocket(websocket):
+        await websocket.close(code=1008)
+        return
     connected = await manager.connect(websocket)
     if not connected:
         return
@@ -253,5 +312,7 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                     }))
             except json.JSONDecodeError:
                 await websocket.send_text(json.dumps({"event": "PONG", "timestamp": time.time()}))
+            except Exception:
+                pass
     except (WebSocketDisconnect, RuntimeError, Exception):
         manager.disconnect(websocket)

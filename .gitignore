@@ -39,6 +39,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+!frontend/lib/
+!frontend/lib/**
 lib64/
 parts/
 sdist/
@@ -115,3 +117,4 @@ roadmap_extracted.txt
 # Raw External Data Bank Archive
 NSE-Data-bank-main/
 
+*.docx

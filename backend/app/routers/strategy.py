@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import json
@@ -138,7 +139,7 @@ async def get_drl_agent_signal(symbol: str):
     Executes actual forward inference over historical 18-alpha features.
     """
     clean_sym = symbol.strip().upper()
-    df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=100)
+    df, prices, spot = await asyncio.to_thread(get_symbol_dataframe_and_prices, clean_sym, 100)
 
     worker_payload = await ml_client.try_worker(
         "/v1/strategy/drl-signal",
@@ -155,12 +156,13 @@ async def get_drl_agent_signal(symbol: str):
 
     if drl_engine is not None:
         try:
-            res = drl_engine.evaluate_live_signal(
-                clean_sym, 
-                prices, 
-                current_position=0.0, 
-                df=df, 
-                current_price=spot
+            res = await asyncio.to_thread(
+                drl_engine.evaluate_live_signal,
+                clean_sym,
+                prices,
+                0.0,
+                df,
+                spot,
             )
             return DRLAgentSignalResponseSchema(**res)
         except Exception as e:
@@ -175,7 +177,7 @@ async def run_drl_backtest(payload: DRLBacktestRequestSchema = Body(...)):
     Executes historical DRL Agent backtest simulation using real historical bars and model decisions.
     """
     clean_sym = payload.symbol.strip().upper()
-    df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=250)
+    df, prices, spot = await asyncio.to_thread(get_symbol_dataframe_and_prices, clean_sym, 250)
 
     worker_payload = await ml_client.try_worker(
         "/v1/strategy/drl-backtest",
@@ -193,13 +195,14 @@ async def run_drl_backtest(payload: DRLBacktestRequestSchema = Body(...)):
 
     if drl_engine is not None:
         try:
-            res = drl_engine.simulate_backtest(
+            res = await asyncio.to_thread(
+                drl_engine.simulate_backtest,
                 symbol=clean_sym,
                 prices=prices,
                 df=df,
                 initial_capital=payload.initialCapital,
                 leverage=payload.leverage,
-                risk_profile=payload.riskProfile
+                risk_profile=payload.riskProfile,
             )
             return DRLBacktestResponseSchema(**res)
         except Exception as e:
@@ -218,7 +221,7 @@ async def get_deep_forecast(
     Uses 18-alpha technical features and 8-head self-attention.
     """
     clean_sym = symbol.strip().upper()
-    df, prices, spot = get_symbol_dataframe_and_prices(clean_sym, count=100)
+    df, prices, spot = await asyncio.to_thread(get_symbol_dataframe_and_prices, clean_sym, 100)
 
     worker_payload = await ml_client.try_worker(
         "/v1/strategy/deep-forecast",
@@ -234,11 +237,12 @@ async def get_deep_forecast(
 
     if forecaster_engine is not None:
         try:
-            res = forecaster_engine.forecast(
+            res = await asyncio.to_thread(
+                forecaster_engine.forecast,
                 symbol=clean_sym,
                 prices=prices,
                 df=df,
-                timeframe_secs=300
+                timeframe_secs=300,
             )
             return DeepForecastResponseSchema(**res)
         except Exception as e:

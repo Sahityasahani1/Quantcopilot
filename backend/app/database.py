@@ -1,3 +1,4 @@
+import asyncio
 from typing import Optional
 import asyncpg
 import redis.asyncio as aioredis
@@ -28,8 +29,9 @@ async def init_db_pools() -> None:
     except Exception:
         db_state.pg_pool = None
 
+    pool = None
     try:
-        db_state.redis_pool = aioredis.from_url(
+        pool = aioredis.from_url(
             settings.REDIS_URL,
             encoding="utf-8",
             decode_responses=True,
@@ -38,7 +40,14 @@ async def init_db_pools() -> None:
             retry=Retry(NoBackoff(), 0),
             health_check_interval=30,
         )
+        await asyncio.wait_for(pool.ping(), timeout=1.0)
+        db_state.redis_pool = pool
     except Exception:
+        if pool is not None:
+            try:
+                await pool.aclose()
+            except Exception:
+                pass
         db_state.redis_pool = None
 
 async def close_db_pools() -> None:

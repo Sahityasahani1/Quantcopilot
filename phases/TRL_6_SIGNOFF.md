@@ -1,25 +1,29 @@
 # TRL 6 Acceptance Sign-off (2026-12-09)
 
-> **Verdict: code-complete & PG18/E2E verified locally; Docker staging soak pending.** Six of the seven
-> gates have verified local evidence (including real PostgreSQL 18 Alembic round-trip, multi-worker persistence,
+> **Verdict: code-complete & PG18/E2E verified locally after the `origin/main` merge; Docker staging soak pending.** Six of the seven
+> gates have verified local evidence (including real PostgreSQL 18 Alembic round-trip, cross-process multi-worker persistence,
 > backup/restore row-count parity, and authenticated Playwright E2E); Gates 1, 4, and 6 await hosted CI /
-> a Docker host + live broker credentials. No gate is marked green on assumption.
+> a Docker host + live broker credentials. No gate is marked green on assumption. The merge preserves both the
+> TRL 6 work (RPC split, PG/Redis OMS, zero-synthetic policy, E2E) and the incoming Equity Terminal /
+> `live_market_service` / customer-portfolio features; the zero-synthetic truthfulness gate and the full merged
+> suite pass on this tree.
 
 | # | Gate | Status | Evidence / Blocker |
 |---|---|---|---|
 | 1 | Clean-environment CI is green | **Pending hosted run** | `.github/workflows/ci.yml` now runs backend+ML tests, frontend `tsc`/Vitest/build, Playwright, gateway + ML-worker image builds, compose validation and Trivy. Local equivalents pass; a GitHub Actions run is required for sign-off. |
 | 2 | Gateway is PyTorch-free and ML work is RPC-decoupled | **Green (local)** | `backend/Dockerfile` copies only light `ml_service` modules and `backend/requirements.txt` has no torch. `ML_WORKER_URL` unset -> in-process dev fallback; worker failure + `DATA_STRICT_MODE=true` -> HTTP 503. `test_trl6_rpc.py` **9 passed**, including a subprocess import with torch/transformers/onnxruntime blocked. |
-| 3 | PG/Redis multi-worker OMS/RMS persistence and lab sync | **Green (PG18 verified + Redis unit)** | Transactional `pg_oms_store` hydrates a transient ledger under `accounts ... FOR UPDATE`, persists order/execution/position/cash/audit atomically, and serializes idempotent retries. Redis kill-switch latch + 10 OPS window tested with fake Redis; live PostgreSQL 18 (`55439`) executed `alembic upgrade head -> downgrade base -> upgrade head` (`0003_orders_ltp`) and `pytest backend/tests ml_service/tests -q` (**85 passed, 0 skipped**, including `test_postgres_oms_survives_worker_restart`). |
+| 3 | PG/Redis multi-worker OMS/RMS persistence and lab sync | **Green (PG18 verified + Redis unit)** | Transactional `pg_oms_store` hydrates a transient ledger under `accounts ... FOR UPDATE`, persists order/execution/position/cash/audit atomically, and serializes idempotent retries. Redis kill-switch latch + 10 OPS window tested with fake Redis; live PostgreSQL 18 (`55432`) executed `alembic upgrade head -> downgrade base -> upgrade head` (`0003_orders_ltp`) and the full merged suite passed (**90 passed, 0 skipped**, including `test_postgres_oms_survives_worker_restart` and the merged `test_financial_accounting.py`). Two independent uvicorn workers on 8010/8011 sharing one PG database and `SECRET_KEY` proved register-on-A / login+order-on-B / order+risk-visible-on-A. |
 | 4 | 10-container staging stack boots with TimescaleDB + auth/feed soak | **Pending Docker host** | `docker-compose.yml` defines 10 services (TimescaleDB, Redis, MLflow, gateway, ML worker, feed worker, scheduler, frontend, Prometheus, Grafana) with gateway/ML healthchecks. Alembic `0002` creates hypertables. Docker Desktop is not installed in this environment and no live Kite/Dhan keys are available. |
-| 5 | Playwright E2E: auth, F&O, Strategy Lab -> OMS, risk reload, kill switch, audit CSV | **Green (local)** | `frontend/e2e/trl6.spec.ts` **4 passed** against an authenticated gateway (`AUTH_REQUIRED=true`) and production Next build; the auth-smoke spec adds one more (**5 passed** full suite). The DRL signal is pinned in the browser for determinism; the resulting order goes through the real gateway OMS/RMS, and the kill-switch rejection (`RISK_REJECTED`, rule `KILL_SWITCH`) is asserted. |
+| 5 | Playwright E2E: auth, F&O, Strategy Lab -> OMS, risk reload, kill switch, audit CSV | **Green (local)** | `frontend/e2e/trl6.spec.ts` **4 passed** against an authenticated gateway (`AUTH_REQUIRED=true`, PG-backed, production standalone Next build); the auth-smoke spec adds one more (**5 passed** full merged suite, 26.5s). The DRL signal is pinned in the browser for determinism; the resulting order goes through the real gateway OMS/RMS, and the kill-switch rejection (`RISK_REJECTED`, rule `KILL_SWITCH`) is asserted. |
 | 6 | Locust SLA: API P95 < 25 ms, ML P95 < 15 ms, 0 5xx | **Harness ready / soak pending** | `tests/load/locustfile.py` (read/OMS/risk mix), `tests/load/locustfile_ml.py`, and `scripts/check_locust_sla.py` enforce P95 and failure budgets. A local 10-user smoke produced **526 requests, 0 failures**; ONNX inference P95 was **34 ms** (internal ONNX average **10.1 ms**), so the <15 ms HTTP gate is not met on this laptop and remains pending on staging hardware. A 200-user run needs the staging stack. |
-| 7 | Backup/restore + shadow-retrain drills | **Green (PG18 dump/restore parity verified)** | `pg_dump -Fc` + `pg_restore --clean` executed against isolated local PostgreSQL 18 (`quantcopilot` -> `quantcopilot_restore`) with exact row-count parity (`users=1, accounts=1, user_risk_settings=1, orders=1, executions=1, account_positions=1, audit_events=6, broker_credentials=0`, `PARITY_OK=True`); `scripts/backup_timescale.sh` & `scripts/verify_restore_parity.sh` codify the drill for TimescaleDB. The shadow promotion drill returned `promote: true` (`IC=0.041046`, `Sharpe=1.2695`). |
+| 7 | Backup/restore + shadow-retrain drills | **Green (PG18 dump/restore parity verified)** | `pg_dump`/`scripts/backup_timescale.sh` -> restore into `quantcopilot_restore`, then `scripts/verify_restore_parity.sh` returned **PASS** across 8 OMS/auth tables (e.g. `users 5/5`, `orders 6/6`, `audit_events 34/34`). The shadow promotion drill returned `promote: true` (`IC=0.041046`, `Sharpe=1.2695`). TimescaleDB hypertable-specific restore remains a staging-only step. |
 
 ## Local verification record
 
 | Check | Command | Result |
 |---|---|---|
-| Backend + ML suite | `.venv/Scripts/python -m pytest backend/tests ml_service/tests -q` (with `TRL6_TEST_DATABASE_URL`) | **85 passed, 0 skipped** (real PG18 multi-worker drill) |
+| Backend + ML suite | `.venv/Scripts/python -m pytest backend/tests ml_service/tests -q` (with `TRL6_TEST_DATABASE_URL`) | **90 passed, 0 skipped** (real PG18 multi-worker drill, merged suite) |
+| Backend + ML suite (no PG) | same command, `TRL6_TEST_DATABASE_URL` unset | **89 passed, 1 skipped** (PG-only test skipped) |
 | RPC / strict-mode contract | `pytest backend/tests/test_trl6_rpc.py -q` | **9 passed** |
 | Multi-worker state | `pytest backend/tests/test_trl6_state.py -q` (with `TRL6_TEST_DATABASE_URL`) | **3 passed, 0 skipped** |
 | Locked accuracy gate | `python -m ml_service.tests.test_model_gates` | **11/11 PASS** |
@@ -27,7 +31,7 @@
 | Frontend types | `npx tsc --noEmit` | **pass** |
 | Frontend unit | `npm test` | **3 passed** |
 | Frontend build | `npm run build` | **pass** (Next 16.3.0 standalone) |
-| Playwright | `npx playwright test --reporter=list` | **5 passed** (36.6s, 4 TRL 6 + 1 auth smoke) |
+| Playwright | `npx playwright test --reporter=list` | **5 passed** (26.5s, 4 TRL 6 + 1 auth smoke) |
 | Compose / CI YAML | `yaml.safe_load` | **valid** |
 | Alembic round-trip & head | `alembic -c alembic.ini upgrade head -> downgrade base -> upgrade head` | **0003_orders_ltp (head)** (`exit 0` on PG18) |
 | Backup & restore parity | `pg_dump -Fc` + `pg_restore` -> row counts across 8 OMS tables | **PARITY_OK=True** |

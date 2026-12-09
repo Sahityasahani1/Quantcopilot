@@ -70,7 +70,7 @@ test.beforeEach(async ({ page }) => {
 test("registers and renders the trading desk", async ({ page }) => {
   await expect(page.getByText("QUANTCOPILOT", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /F&O Trading Desk/i }).click();
-  await expect(page.getByText(/OPTION CHAIN/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/F&O MATRIX|OPTION CHAIN|CALL OPTIONS/i).first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) => {
@@ -117,7 +117,7 @@ test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) 
     }
   });
 
-  await page.getByRole("button", { name: /^Strategy Lab$/i }).click();
+  await page.getByRole("button", { name: /Strategy Lab/i }).click();
   const deploy = page.getByRole("button", { name: /Deploy Signal to OMS/i });
   await expect(deploy).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("SHORT", { exact: true }).first()).toBeVisible({

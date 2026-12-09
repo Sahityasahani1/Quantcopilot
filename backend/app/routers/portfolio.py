@@ -1,10 +1,11 @@
 import os
 import json
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 import asyncpg
 import redis.asyncio as aioredis
@@ -24,16 +25,58 @@ from app.schemas import (
     SectorVulnerabilitySchema,
     LiveYfinanceQuoteSchema,
     BatchLiveQuotesRequestSchema,
-    BatchLiveQuotesResponseSchema
+    BatchLiveQuotesResponseSchema,
+    CustomerProfileSchema,
+    CustomerLoginRequestSchema,
+    CustomerRegisterRequestSchema,
+    CustomerAuthResponseSchema,
+    CustomerLivePortfolioResponseSchema
 )
 from app.services.yahoo_direct_db import resolve_yahoo_symbol
 from app.services import ml_client
 from app.services.ledger import get_ledger
 from app.services.pg_oms_store import PgOmsStore
 from app.routers.auth import require_trader
+from app.services.customer_portfolio_db import customer_db, verify_session_token
+from app.services.daily_gnn_service import compute_and_cache_daily_gnn
+from app.services.live_market_service import live_market_service
 from ml_service.portfolio_risk import compute_portfolio_var_cvar, compute_nav_performance
 
 logger = logging.getLogger("portfolio_router")
+
+security = HTTPBearer(auto_error=False)
+
+def verify_customer_access(
+    customer_id: str,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security)
+) -> str:
+    """
+    Enforces authentication & authorization on customer-specific routes to prevent IDOR attacks.
+    Permits unauthenticated access for default demo sandbox accounts (cust_sahitya, cust_demo).
+    For any specific account or when an auth token is provided, strictly enforces token validity and ownership.
+    """
+    if auth and auth.credentials:
+        token_cid = verify_session_token(auth.credentials)
+        if not token_cid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired session token"
+            )
+        if token_cid.lower() != customer_id.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied: Not authorized to modify portfolio for customer '{customer_id}'"
+            )
+        return token_cid
+
+    # Allow default demo sandbox accounts for development/demo ease
+    if customer_id.lower() in ("cust_sahitya", "cust_demo"):
+        return customer_id
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authorization token required to access or modify customer portfolio"
+    )
 
 import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
@@ -555,6 +598,27 @@ async def simulate_gnn_shock(payload: GNNShockRequestSchema) -> GNNShockResponse
 def fetch_single_yfinance_quote(symbol: str, exchange: str = "NSE") -> LiveYfinanceQuoteSchema:
     clean_sym = symbol.replace("-EQ", "").strip().upper()
     yf_sym = resolve_yahoo_symbol(clean_sym, exchange)
+
+    # 1. Fast authentic cache lookup from live_market_service
+    cached = live_market_service._cache.get(clean_sym)
+    if cached:
+        return LiveYfinanceQuoteSchema(
+            symbol=clean_sym,
+            yf_symbol=yf_sym,
+            company_name=cached.get("company_name", clean_sym),
+            exchange=exchange.upper(),
+            price=cached["price"],
+            prev_close=cached["prev_close"],
+            open_price=cached.get("open_price", cached["price"]),
+            day_high=cached.get("day_high", cached["price"]),
+            day_low=cached.get("day_low", cached["price"]),
+            change_pts=cached.get("change_pts", round(cached["price"] - cached["prev_close"], 2)),
+            change_pct=cached.get("change_24h", 0.0),
+            volume=cached.get("volume_24h", 0),
+            currency="INR",
+            last_updated=datetime.now(timezone.utc).isoformat(),
+            source="Yahoo Finance Live Direct"
+        )
     
     price = 0.0
     prev_close = 0.0
@@ -675,12 +739,280 @@ def fetch_single_yfinance_quote(symbol: str, exchange: str = "NSE") -> LiveYfina
     )
 
 
+def fetch_and_enrich_customer_portfolio(
+    customer_id: str, 
+    refresh_quotes: bool = True
+) -> Tuple[PortfolioSummarySchema, Dict[str, LiveYfinanceQuoteSchema]]:
+    """
+    Retrieves customer's saved portfolio from custom database,
+    fetches live real-time quotes concurrently from Yahoo Finance,
+    and updates mark-to-market valuations and P&L.
+    """
+    raw_portfolio = customer_db.get_customer_portfolio(customer_id)
+    raw_positions = raw_portfolio.get("positions", [])
+    cash = float(raw_portfolio.get("cash_balance", 500000.0))
+
+    if not raw_positions:
+        empty_summary = PortfolioSummarySchema(
+            total_equity=cash,
+            realized_pnl=float(raw_portfolio.get("realized_pnl", 0.0)),
+            unrealized_pnl=0.0,
+            daily_pnl=0.0,
+            daily_pnl_percentage=0.0,
+            net_exposure=0.0,
+            margin_usage=0.0,
+            sharpe_ratio=float(raw_portfolio.get("sharpe_ratio", 0.0)),
+            var_99=0.0,
+            positions=[]
+        )
+        return empty_summary, {}
+
+    symbols = list(set([p["symbol"] for p in raw_positions if p.get("symbol")]))
+    quotes_map: Dict[str, LiveYfinanceQuoteSchema] = {}
+
+    if refresh_quotes:
+        max_workers = min(max(len(symbols), 1), 10)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_map = {executor.submit(fetch_single_yfinance_quote, sym): sym for sym in symbols}
+            for future in future_map:
+                sym = future_map[future]
+                try:
+                    quotes_map[sym] = future.result()
+                except Exception as e:
+                    logger.error(f"Error fetching live quote for {sym}: {e}")
+
+    updated_positions: List[PositionSchema] = []
+    db_positions_data: List[Dict[str, Any]] = []
+    total_invested = 0.0
+    total_current = 0.0
+    total_unrealized = 0.0
+    total_day_pnl = 0.0
+    gross_exposure = 0.0
+
+    for p in raw_positions:
+        sym = p["symbol"]
+        qty = float(p.get("quantity", 0))
+        entry_p = float(p.get("entry_price", 0))
+        side = p.get("side", "LONG").upper()
+        mult = 1.0 if side == "LONG" else -1.0
+        lev = float(p.get("leverage", 1.0) or 1.0)
+
+        quote = quotes_map.get(sym)
+        if quote and quote.price > 0:
+            cur_p = quote.price
+            prev_close = quote.prev_close if (quote.prev_close and quote.prev_close > 0) else cur_p
+        else:
+            cur_p = float(p.get("current_price", entry_p) or entry_p)
+            prev_close = cur_p
+
+        unrealized = round((cur_p - entry_p) * qty * mult * lev, 2)
+        day_pnl = round((cur_p - prev_close) * qty * mult * lev, 2)
+        realized = float(p.get("realized_pnl", 0.0) or 0.0)
+
+        pos_schema = PositionSchema(
+            symbol=sym,
+            quantity=qty,
+            entry_price=entry_p,
+            current_price=cur_p,
+            unrealized_pnl=unrealized,
+            realized_pnl=realized,
+            side=side,
+            leverage=lev
+        )
+        updated_positions.append(pos_schema)
+        db_positions_data.append(pos_schema.model_dump())
+
+        total_invested += (entry_p * qty)
+        total_current += (cur_p * qty * mult * lev)
+        gross_exposure += (cur_p * qty * lev)
+        total_unrealized += unrealized
+        total_day_pnl += day_pnl
+
+    total_equity = round(cash + total_unrealized, 2)
+    margin_usage = min(100.0, max(0.0, round((gross_exposure / max(1.0, total_equity * 4.0)) * 100.0, 2))) if total_equity > 0 else 0.0
+    daily_pct = round((total_day_pnl / max(1.0, total_equity)) * 100.0, 2) if total_equity > 0 else 0.0
+
+    # Persist live valuations back to custom database
+    customer_db.update_live_metrics(
+        customer_id=customer_id,
+        updated_positions=db_positions_data,
+        total_unrealized=total_unrealized,
+        daily_pnl=total_day_pnl,
+        net_exposure=total_current,
+        gross_exposure=gross_exposure
+    )
+
+    cust_risk = compute_portfolio_var_cvar(db_positions_data, confidence=0.99, lookback_days=252)
+    summary = PortfolioSummarySchema(
+        total_equity=total_equity,
+        realized_pnl=float(raw_portfolio.get("realized_pnl", 0.0)),
+        unrealized_pnl=round(total_unrealized, 2),
+        daily_pnl=round(total_day_pnl, 2),
+        daily_pnl_percentage=daily_pct,
+        net_exposure=round(total_current, 2),
+        margin_usage=margin_usage,
+        sharpe_ratio=float(raw_portfolio.get("sharpe_ratio", 0.0)),
+        var_99=float(cust_risk["var_99"]),
+        cvar_99=float(cust_risk["cvar_99"]),
+        parametric_var_99=float(cust_risk["parametric_var_99"]),
+        cornish_fisher_var_99=float(cust_risk["cornish_fisher_var_99"]),
+        insufficient_history=bool(cust_risk["insufficient_history"]),
+        positions=updated_positions
+    )
+
+    return summary, quotes_map
+
+
+# =====================================================================
+# CUSTOMER AUTHENTICATION & MANAGEMENT ENDPOINTS
+# =====================================================================
+
+@router.post("/customer/login", response_model=CustomerAuthResponseSchema)
+async def login_customer(payload: CustomerLoginRequestSchema) -> CustomerAuthResponseSchema:
+    """
+    Authenticates a customer by email or customer_id.
+    Immediately retrieves their saved portfolio and updates all positions
+    with live market data from Yahoo Finance.
+    """
+    customer = customer_db.authenticate(payload.identifier, payload.password)
+    if not customer:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email/customer ID or password"
+        )
+
+    cid = customer["customer_id"]
+    summary, quotes = fetch_and_enrich_customer_portfolio(cid, refresh_quotes=True)
+
+    return CustomerAuthResponseSchema(
+        status="SUCCESS",
+        message=f"Welcome, {customer['name']}! Live Yahoo Finance portfolio synchronized.",
+        auth_token=customer.get("auth_token"),
+        customer=CustomerProfileSchema(**customer),
+        portfolio=summary,
+        live_quotes=quotes,
+        live_synced=True,
+        synced_at=datetime.now(timezone.utc).isoformat()
+    )
+
+
+@router.post("/customer/register", response_model=CustomerAuthResponseSchema)
+async def register_customer(payload: CustomerRegisterRequestSchema) -> CustomerAuthResponseSchema:
+    """
+    Registers a new customer in our custom portfolio database engine.
+    """
+    success, msg, customer = customer_db.register_customer(
+        name=payload.name,
+        email=payload.email,
+        password=payload.password,
+        initial_cash=payload.initial_capital or 500000.0,
+        tier=payload.account_tier or "PRO_QUANT"
+    )
+
+    if not success or not customer:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=msg
+        )
+
+    summary, quotes = fetch_and_enrich_customer_portfolio(customer["customer_id"], refresh_quotes=False)
+
+    return CustomerAuthResponseSchema(
+        status="SUCCESS",
+        message=f"Account created successfully for {customer['name']}.",
+        auth_token=customer.get("auth_token"),
+        customer=CustomerProfileSchema(**customer),
+        portfolio=summary,
+        live_quotes=quotes,
+        live_synced=False,
+        synced_at=datetime.now(timezone.utc).isoformat()
+    )
+
+
+@router.get("/customer/profiles", response_model=List[CustomerProfileSchema])
+async def list_customer_profiles() -> List[CustomerProfileSchema]:
+    """
+    Returns list of public customer accounts in our custom database for fast switching.
+    """
+    profiles = customer_db.list_customer_profiles()
+    return [CustomerProfileSchema(**p) for p in profiles]
+
+
+@router.get("/customer/{customer_id}/live", response_model=CustomerLivePortfolioResponseSchema)
+async def get_customer_live_portfolio(
+    customer_id: str,
+    refresh_live: bool = Query(default=True, description="Fetch live Yahoo Finance prices")
+) -> CustomerLivePortfolioResponseSchema:
+    """
+    Retrieves customer's portfolio with live real-time quotes from Yahoo Finance.
+    """
+    customer = customer_db.get_customer(customer_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    summary, quotes = fetch_and_enrich_customer_portfolio(customer_id, refresh_quotes=refresh_live)
+
+    return CustomerLivePortfolioResponseSchema(
+        customer=CustomerProfileSchema(**customer),
+        summary=summary,
+        live_quotes=quotes,
+        synced_at=datetime.now(timezone.utc).isoformat(),
+        source="yfinance"
+    )
+
+
+@router.post("/customer/{customer_id}/sync-positions", response_model=SyncPositionsResponseSchema)
+async def sync_customer_positions(
+    payload: SyncPositionsRequestSchema,
+    customer_id: str = Depends(verify_customer_access)
+) -> SyncPositionsResponseSchema:
+    """
+    Persists customer's portfolio positions into custom database
+    and recalculates live valuations via Yahoo Finance.
+    """
+    pos_data = [p.model_dump() for p in payload.positions]
+    customer_db.save_customer_positions(customer_id, pos_data)
+    summary, _ = fetch_and_enrich_customer_portfolio(customer_id, refresh_quotes=True)
+
+    return SyncPositionsResponseSchema(
+        status="SUCCESS",
+        message=f"Successfully synced {len(summary.positions)} positions to custom customer database",
+        count=len(summary.positions),
+        positions=summary.positions
+    )
+
+
+@router.delete("/customer/{customer_id}/positions/{symbol}")
+async def delete_customer_position(
+    symbol: str,
+    customer_id: str = Depends(verify_customer_access)
+):
+    """Deletes a position for the specified customer."""
+    customer_db.delete_position(customer_id, symbol)
+    return {"status": "SUCCESS", "message": f"Deleted {symbol} from customer {customer_id}"}
+
+
+@router.post("/customer/{customer_id}/clear")
+async def clear_customer_portfolio(
+    customer_id: str = Depends(verify_customer_access)
+):
+    """Clears all positions for the specified customer."""
+    customer_db.clear_portfolio(customer_id)
+    return {"status": "SUCCESS", "message": f"Portfolio cleared for customer {customer_id}"}
+
+
+@router.post("/risk/recalculate-daily-gnn", response_model=GNNRiskPayloadSchema)
+async def recalculate_daily_gnn_index() -> GNNRiskPayloadSchema:
+    payload = await compute_and_cache_daily_gnn(force=True)
+    return GNNRiskPayloadSchema(**payload)
+
+
+# =====================================================================
+# YAHOO FINANCE LIVE QUOTE STREAMING ENDPOINTS
+# =====================================================================
+
 @router.post("/yfinance-batch-quotes", response_model=BatchLiveQuotesResponseSchema)
 async def get_yfinance_batch_quotes(payload: BatchLiveQuotesRequestSchema) -> BatchLiveQuotesResponseSchema:
-    """
-    Fetches real-time market quotes directly from Yahoo Finance (.NS) concurrently
-    for all symbols requested in user portfolio.
-    """
     clean_symbols = [s.strip().upper() for s in payload.symbols if s and s.strip()]
     if not clean_symbols:
         return BatchLiveQuotesResponseSchema(
@@ -717,9 +1049,4 @@ async def get_yfinance_single_quote(
     symbol: str, 
     exchange: Optional[str] = Query("NSE", description="Exchange: NSE or BSE")
 ) -> LiveYfinanceQuoteSchema:
-    """
-    Fetches instant live real-time market quote for a single stock from Yahoo Finance (.NS / .BO).
-    """
     return fetch_single_yfinance_quote(symbol, exchange or "NSE")
-
-

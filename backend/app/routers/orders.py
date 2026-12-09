@@ -15,7 +15,8 @@ from app.database import get_pg_pool
 from app.routers.auth import require_trader
 from app.services import kill_switch
 from app.services.ledger import get_ledger
-from app.services.oms import OrderService, resolve_session_open
+from app.services import oms as oms_service
+from app.services.oms import OrderService
 from app.services.pg_mirror import mirror_audit_tail, mirror_order
 from app.services.pg_oms_store import PgOmsStore
 
@@ -80,7 +81,7 @@ async def place_order(
     user, account = principal
     ledger = get_ledger()
     payload = body.model_dump()
-    session_open = resolve_session_open()
+    session_open = oms_service.resolve_session_open()
     account_id = account["id"]
 
     # Cross-worker kill-switch latch. The fallback keeps single-worker dev honest.

@@ -214,6 +214,46 @@ async def get_option_expiries(symbol: str, count: int = Query(4, ge=1, le=8)) ->
     )
 
 
+def _fetch_yahoo_option_chain_sync(
+    clean_sym: str,
+    iso_date: Optional[str],
+) -> Tuple[List[Dict[str, Any]], Optional[float], float]:
+    """Blocking Yahoo Finance option chain fetch executed off the event loop."""
+    rows: List[Dict[str, Any]] = []
+    spot: Optional[float] = None
+    realized_vol = 0.18
+    yf_sym = resolve_yahoo_symbol(clean_sym)
+    tk = yf.Ticker(yf_sym)
+    avail_exps = list(getattr(tk, "options", []) or [])
+    if not avail_exps:
+        return rows, spot, realized_vol
+
+    target_exp = iso_date if (iso_date and iso_date in avail_exps) else avail_exps[0]
+    chain_obj = tk.option_chain(target_exp)
+    calls_df = chain_obj.calls
+    puts_df = chain_obj.puts
+    if calls_df is None or calls_df.empty or puts_df is None or puts_df.empty:
+        return rows, spot, realized_vol
+
+    spot, realized_vol, _ = _resolve_spot_and_vol(clean_sym, allow_csv_fallback=True)
+    if spot and spot > 0:
+        merged = pd.merge(calls_df, puts_df, on="strike", suffixes=("_c", "_p"), how="inner")
+        merged = merged.iloc[(merged["strike"] - spot).abs().argsort()[:21]].sort_values("strike")
+        for _, row in merged.iterrows():
+            rows.append({
+                "strike_price": float(row["strike"]),
+                "call_ltp": float(row.get("lastPrice_c", 0.0) or 0.0),
+                "call_oi": int(row.get("openInterest_c", 0) or 0),
+                "call_change_oi": 0,
+                "call_volume": int(row.get("volume_c", 0) or 0),
+                "put_ltp": float(row.get("lastPrice_p", 0.0) or 0.0),
+                "put_oi": int(row.get("openInterest_p", 0) or 0),
+                "put_change_oi": 0,
+                "put_volume": int(row.get("volume_p", 0) or 0),
+            })
+    return rows, spot, realized_vol
+
+
 @router.get("/chain/{symbol}", response_model=OptionChainPayloadSchema)
 @router.get("/option-chain/{symbol}", response_model=OptionChainPayloadSchema)
 async def get_option_chain(
@@ -249,37 +289,18 @@ async def get_option_chain(
         except Exception:
             pass
 
-    # 2. Try Yahoo Finance live options chain
+    # 2. Try Yahoo Finance live options chain off the event loop (bounded timeout)
     if not raw_chain_rows:
         try:
-            yf_sym = resolve_yahoo_symbol(clean_sym)
-            tk = yf.Ticker(yf_sym)
-            avail_exps = list(getattr(tk, "options", []) or [])
-            if avail_exps:
-                target_exp = iso_date if (iso_date and iso_date in avail_exps) else avail_exps[0]
-                chain_obj = tk.option_chain(target_exp)
-                calls_df = chain_obj.calls
-                puts_df = chain_obj.puts
-                if calls_df is not None and not calls_df.empty and puts_df is not None and not puts_df.empty:
-                    if spot is None:
-                        spot, realized_vol, _ = _resolve_spot_and_vol(clean_sym, allow_csv_fallback=True)
-                    if spot and spot > 0:
-                        merged = pd.merge(calls_df, puts_df, on="strike", suffixes=("_c", "_p"), how="inner")
-                        merged = merged.iloc[(merged["strike"] - spot).abs().argsort()[:21]].sort_values("strike")
-                        for _, row in merged.iterrows():
-                            raw_chain_rows.append({
-                                "strike_price": float(row["strike"]),
-                                "call_ltp": float(row.get("lastPrice_c", 0.0) or 0.0),
-                                "call_oi": int(row.get("openInterest_c", 0) or 0),
-                                "call_change_oi": 0,
-                                "call_volume": int(row.get("volume_c", 0) or 0),
-                                "put_ltp": float(row.get("lastPrice_p", 0.0) or 0.0),
-                                "put_oi": int(row.get("openInterest_p", 0) or 0),
-                                "put_change_oi": 0,
-                                "put_volume": int(row.get("volume_p", 0) or 0),
-                            })
-                        if raw_chain_rows:
-                            data_source = "yfinance_option_chain"
+            raw_chain_rows, yf_spot, yf_vol = await asyncio.wait_for(
+                asyncio.to_thread(_fetch_yahoo_option_chain_sync, clean_sym, iso_date),
+                timeout=4.0,
+            )
+            if yf_spot is not None:
+                spot = yf_spot
+                realized_vol = yf_vol
+            if raw_chain_rows:
+                data_source = "yfinance_option_chain"
         except Exception as exc:
             logger.debug(f"Yahoo option_chain unavailable for {clean_sym}: {exc}")
 
@@ -290,7 +311,9 @@ async def get_option_chain(
                 status_code=503,
                 detail=f"Live option chain quotes & open interest unavailable for {clean_sym} ({disp_expiry}) in DATA_STRICT_MODE.",
             )
-        spot, realized_vol, spot_src = _resolve_spot_and_vol(clean_sym, allow_csv_fallback=True)
+        spot, realized_vol, spot_src = await asyncio.to_thread(
+            _resolve_spot_and_vol, clean_sym, True
+        )
         if not spot or spot <= 0:
             raise HTTPException(status_code=503, detail=f"Spot price unavailable for {clean_sym}.")
         step = _step_for_spot(clean_sym, spot)

@@ -12,10 +12,17 @@ import {
   OptionChainPayload,
   OptionExpiryItem,
   MarketDepth,
-  GNNContagionSignal
+  GNNContagionSignal,
+  CustomerProfile,
+  LiveYfinanceQuote,
+  CustomerAuthResponse,
+  CustomerLivePortfolioResponse
 } from "../types";
 import { getApiBaseUrl, getWsBaseUrl } from "../lib/api";
 
+const PORTFOLIO_STORAGE_KEY = "quantcopilot_user_portfolio_positions_v1";
+const WATCHLIST_STORAGE_KEY = "quantcopilot_user_watchlist_v1";
+const CUSTOMER_STORAGE_KEY = "quantcopilot_active_customer_v1";
 
 interface PortfolioStoreState {
   activeTab: ActiveTab;
@@ -38,6 +45,14 @@ interface PortfolioStoreState {
   isAddPositionOpen: boolean;
   isImportModalOpen: boolean;
   
+  // Custom Customer Database & Yahoo Finance Live Sync State
+  currentCustomer: CustomerProfile | null;
+  availableCustomers: CustomerProfile[];
+  isCustomerLoginModalOpen: boolean;
+  isLiveSyncing: boolean;
+  lastLiveSyncTime: string | null;
+  liveQuotes: Record<string, LiveYfinanceQuote>;
+  
   setActiveTab: (tab: ActiveTab) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   setSelectedSectorFilter: (sector: string) => void;
@@ -52,6 +67,15 @@ interface PortfolioStoreState {
   setIsImportModalOpen: (open: boolean) => void;
   setMarketStatus: (status: MarketStatus) => void;
   
+  // Customer Auth & Sync Actions
+  setIsCustomerLoginModalOpen: (open: boolean) => void;
+  setCurrentCustomer: (customer: CustomerProfile | null) => void;
+  fetchCustomerProfiles: () => Promise<void>;
+  loginCustomer: (identifier: string, password: string) => Promise<{ success: boolean; message: string }>;
+  registerCustomer: (name: string, email: string, password: string, capital?: number, tier?: string) => Promise<{ success: boolean; message: string }>;
+  logoutCustomer: () => void;
+  refreshCustomerPortfolioLive: (customerId?: string) => Promise<void>;
+  
   updatePortfolio: (summary: Partial<PortfolioSummary>) => void;
   updateGNNRisk: (payload: GNNRiskPayload) => void;
   updateTicker: (ticker: MarketTicker) => void;
@@ -64,6 +88,7 @@ interface PortfolioStoreState {
   fetchFnoChain: (symbol: string, expiry?: string) => Promise<void>;
   fetchFnoDepth: (symbol: string) => Promise<void>;
   fetchGnnSignals: () => Promise<void>;
+  fetchGnnRiskMetrics: () => Promise<void>;
   
   watchlist: string[];
   addToWatchlist: (symbol: string) => void;
@@ -89,11 +114,18 @@ const DEFAULT_INDIAN_TICKERS_DATA: Record<string, IndianMarketTicker> = {};
 const calculatePortfolioMetrics = (
   positions: Position[],
   currentTickers: Record<string, IndianMarketTicker>,
-  prevPortfolio?: PortfolioSummary
+  cashOrPrev: number | PortfolioSummary = 500000,
+  cumulativeRealized: number = 0,
+  prevSummary?: PortfolioSummary
 ): PortfolioSummary => {
+  const prevPortfolio = prevSummary ?? (typeof cashOrPrev === "object" ? cashOrPrev : undefined);
+  const customCash = typeof cashOrPrev === "number" ? cashOrPrev : 500000;
   let totalInvested = 0;
-  let totalCurrent = 0;
+  let netExposure = 0;
+  let grossExposure = 0;
+  let totalUnrealized = 0;
   let totalDayPnl = 0;
+  let totalPositionRealized = 0;
 
   positions.forEach((p) => {
     const symClean = p.symbol.replace("-EQ", "");
@@ -104,32 +136,37 @@ const calculatePortfolioMetrics = (
       : (markPrice / (1 + ((marketTicker?.change_24h || 0) / 100)));
 
     const mult = p.side === "LONG" ? 1 : -1;
+    const leverage = p.leverage || 1.0;
     const positionInvested = p.entry_price * p.quantity;
-    const positionCurrent = markPrice * p.quantity * mult * (p.leverage || 1.0);
-    const positionDayPnl = (markPrice - prevClose) * p.quantity * mult * (p.leverage || 1.0);
+    const positionCurrent = markPrice * p.quantity * mult * leverage;
+    const positionGross = markPrice * p.quantity * leverage;
+    const positionUnrealized = (markPrice - p.entry_price) * p.quantity * mult * leverage;
+    const positionDayPnl = (markPrice - prevClose) * p.quantity * mult * leverage;
 
     totalInvested += positionInvested;
-    totalCurrent += positionCurrent;
+    netExposure += positionCurrent;
+    grossExposure += positionGross;
+    totalUnrealized += positionUnrealized;
     totalDayPnl += positionDayPnl;
+    totalPositionRealized += (p.realized_pnl || 0);
   });
 
-  const baseCash = 500000;
-  const totalUnrealized = totalCurrent - totalInvested;
-  const totalEquity = Number((baseCash + totalCurrent).toFixed(2));
+  const finalRealized = Number((cumulativeRealized + totalPositionRealized).toFixed(2));
+  const totalEquity = Number((customCash + finalRealized + totalUnrealized).toFixed(2));
   const dailyPnl = Number(totalDayPnl.toFixed(2));
   
-  const prevDayPortfolioValue = totalCurrent - dailyPnl;
+  const prevDayPortfolioValue = grossExposure - dailyPnl;
   const dailyPct = prevDayPortfolioValue > 0 ? Number(((dailyPnl / prevDayPortfolioValue) * 100).toFixed(2)) : 0;
   
-  const marginUsage = totalEquity > 0 ? Math.min(100, Number(((totalCurrent / (totalEquity * 4)) * 100).toFixed(1))) : 0;
+  const marginUsage = totalEquity > 0 ? Math.min(100, Math.max(0, Number(((grossExposure / (totalEquity * 4)) * 100).toFixed(1)))) : 0;
 
   return {
     total_equity: totalEquity,
-    realized_pnl: prevPortfolio?.realized_pnl ?? 0.0,
+    realized_pnl: typeof cashOrPrev === "object" ? cashOrPrev.realized_pnl : finalRealized,
     unrealized_pnl: Number(totalUnrealized.toFixed(2)),
     daily_pnl: dailyPnl,
     daily_pnl_percentage: dailyPct,
-    net_exposure: Number(totalCurrent.toFixed(2)),
+    net_exposure: Number(netExposure.toFixed(2)),
     margin_usage: marginUsage,
     sharpe_ratio: prevPortfolio?.sharpe_ratio ?? 0.0,
     var_99: prevPortfolio?.var_99 ?? 0.0,
@@ -152,9 +189,6 @@ const calculatePortfolioMetrics = (
   };
 };
 
-const PORTFOLIO_STORAGE_KEY = "quantcopilot_user_portfolio_positions_v1";
-const WATCHLIST_STORAGE_KEY = "quantcopilot_user_watchlist_v1";
-
 const DEFAULT_WATCHLIST: string[] = [
   "RELIANCE",
   "TCS",
@@ -176,7 +210,7 @@ const getSavedPositions = (): Position[] => {
       }
     } catch {}
   }
-  return []; // Clean slate by default - ZERO pre-fed mock positions!
+  return [];
 };
 
 const getSavedWatchlist = (): string[] => {
@@ -200,13 +234,36 @@ const saveWatchlist = (watchlist: string[]) => {
   }
 };
 
-const syncPositionsToBackend = async (positions: Position[]) => {
+const getSavedAuthToken = (): string | null => {
+  if (typeof window !== "undefined") {
+    try {
+      const custStr = localStorage.getItem(CUSTOMER_STORAGE_KEY);
+      if (custStr) {
+        const cust = JSON.parse(custStr);
+        return cust.auth_token || null;
+      }
+    } catch {}
+  }
+  return null;
+};
+
+const syncPositionsToBackend = async (positions: Position[], customerId?: string) => {
   if (typeof window === "undefined") return;
   try {
     const baseUrl = getApiBaseUrl();
-    await fetch(`${baseUrl}/api/v1/portfolio/sync-positions`, {
+    const endpoint = customerId 
+      ? `${baseUrl}/api/v1/portfolio/customer/${customerId}/sync-positions`
+      : `${baseUrl}/api/v1/portfolio/sync-positions`;
+
+    const token = getSavedAuthToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+
+    await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         positions: positions.map(p => ({
           symbol: p.symbol,
@@ -223,13 +280,13 @@ const syncPositionsToBackend = async (positions: Position[]) => {
   } catch {}
 };
 
-const savePositions = (positions: Position[]) => {
+const savePositions = (positions: Position[], customerId?: string) => {
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(positions));
     } catch {}
   }
-  syncPositionsToBackend(positions);
+  syncPositionsToBackend(positions, customerId);
 };
 
 let liveFeedSocket: WebSocket | null = null;
@@ -253,6 +310,14 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   marketStatus: null,
   watchlist: DEFAULT_WATCHLIST,
   
+  // Custom Customer Database & Yahoo Finance State
+  currentCustomer: null,
+  availableCustomers: [],
+  isCustomerLoginModalOpen: false,
+  isLiveSyncing: false,
+  lastLiveSyncTime: null,
+  liveQuotes: {},
+
   portfolio: calculatePortfolioMetrics([], DEFAULT_INDIAN_TICKERS_DATA),
   
   gnnRisk: {
@@ -280,6 +345,132 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   setIsImportModalOpen: (open: boolean) => set({ isImportModalOpen: open }),
   setMarketStatus: (status: MarketStatus) => set({ marketStatus: status }),
   
+  // Custom Customer Actions
+  setIsCustomerLoginModalOpen: (open: boolean) => set({ isCustomerLoginModalOpen: open }),
+  setCurrentCustomer: (customer: CustomerProfile | null) => set({ currentCustomer: customer }),
+
+  fetchCustomerProfiles: async () => {
+    try {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/portfolio/customer/profiles`);
+      if (res.ok) {
+        const data: CustomerProfile[] = await res.json();
+        set({ availableCustomers: data });
+      }
+    } catch (err) {
+      console.warn("Failed to fetch customer profiles:", err);
+    }
+  },
+
+  loginCustomer: async (identifier: string, password: string) => {
+    try {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/portfolio/customer/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, password })
+      });
+      const data: CustomerAuthResponse = await res.json();
+      
+      if (res.ok && data.customer && data.portfolio) {
+        const custWithToken: CustomerProfile = {
+          ...data.customer,
+          auth_token: data.auth_token || data.customer.auth_token
+        };
+        if (typeof window !== "undefined") {
+          localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(custWithToken));
+          localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(data.portfolio.positions));
+        }
+        set({
+          currentCustomer: custWithToken,
+          portfolio: data.portfolio,
+          liveQuotes: data.live_quotes || {},
+          lastLiveSyncTime: new Date().toLocaleTimeString(),
+          isCustomerLoginModalOpen: false
+        });
+        return { success: true, message: data.message };
+      } else {
+        return { success: false, message: data.message || "Authentication failed" };
+      }
+    } catch (err: any) {
+      return { success: false, message: err.message || "Failed to reach backend server" };
+    }
+  },
+
+  registerCustomer: async (name: string, email: string, password: string, capital: number = 500000, tier: string = "PRO_QUANT") => {
+    try {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/portfolio/customer/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password, initial_capital: capital, account_tier: tier })
+      });
+      const data: CustomerAuthResponse = await res.json();
+      
+      if (res.ok && data.customer) {
+        const custWithToken: CustomerProfile = {
+          ...data.customer,
+          auth_token: data.auth_token || data.customer.auth_token
+        };
+        if (typeof window !== "undefined") {
+          localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(custWithToken));
+          if (data.portfolio) {
+            localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(data.portfolio.positions));
+          }
+        }
+        set({
+          currentCustomer: custWithToken,
+          portfolio: data.portfolio || calculatePortfolioMetrics([], get().indianTickers, capital, 0),
+          isCustomerLoginModalOpen: false
+        });
+        get().fetchCustomerProfiles();
+        return { success: true, message: data.message };
+      } else {
+        return { success: false, message: data.message || "Registration failed" };
+      }
+    } catch (err: any) {
+      return { success: false, message: err.message || "Registration connection error" };
+    }
+  },
+
+  logoutCustomer: () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(CUSTOMER_STORAGE_KEY);
+      localStorage.removeItem(PORTFOLIO_STORAGE_KEY);
+    }
+    set({
+      currentCustomer: null,
+      portfolio: calculatePortfolioMetrics([], get().indianTickers),
+      liveQuotes: {}
+    });
+  },
+
+  refreshCustomerPortfolioLive: async (customerId?: string) => {
+    const cid = customerId || get().currentCustomer?.customer_id || "cust_sahitya";
+    set({ isLiveSyncing: true });
+    try {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/portfolio/customer/${cid}/live?refresh_live=true`);
+      if (res.ok) {
+        const data: CustomerLivePortfolioResponse = await res.json();
+        set((state) => ({
+          currentCustomer: state.currentCustomer ? { ...state.currentCustomer, total_equity: data.summary.total_equity, cash_balance: data.customer.cash_balance } : data.customer,
+          portfolio: data.summary,
+          liveQuotes: data.live_quotes,
+          lastLiveSyncTime: new Date().toLocaleTimeString(),
+          isLiveSyncing: false
+        }));
+        if (typeof window !== "undefined") {
+          localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(data.summary.positions));
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to refresh live customer portfolio:", err);
+    } finally {
+      set({ isLiveSyncing: false });
+    }
+  },
+
   updatePortfolio: (summary: Partial<PortfolioSummary>) =>
     set((state) => ({ portfolio: { ...state.portfolio, ...summary } })),
   updateGNNRisk: (payload: GNNRiskPayload) => set({ gnnRisk: payload }),
@@ -291,7 +482,8 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       const symClean = ticker.symbol.replace("-EQ", "");
       const normalised = { ...ticker, symbol: symClean };
       const updatedMap = { ...state.indianTickers, [symClean]: normalised };
-      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, updatedMap, state.portfolio);
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
+      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, updatedMap, cash, state.portfolio.realized_pnl || 0, state.portfolio);
       return { 
         indianTickers: updatedMap,
         portfolio: updatedPortfolio,
@@ -308,7 +500,8 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
         const symClean = t.symbol.replace("-EQ", "");
         map[symClean] = { ...t, symbol: symClean };
       });
-      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, map, state.portfolio);
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
+      const updatedPortfolio = calculatePortfolioMetrics(state.portfolio.positions, map, cash, state.portfolio.realized_pnl || 0, state.portfolio);
       return { 
         indianTickers: map,
         portfolio: updatedPortfolio,
@@ -342,15 +535,18 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
 
   fetchMarketData: async () => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/v1/nse/tickers`);
-
+      const baseUrl = getApiBaseUrl();
+      let res = await fetch(`${baseUrl}/api/v1/nse/tickers`);
+      if (!res.ok) {
+        res = await fetch(`${baseUrl}/api/v1/market/tickers`);
+      }
       if (res.ok) {
         const data = await res.json();
+        if (data.tickers && Array.isArray(data.tickers)) {
+          get().setIndianTickers(data.tickers, Boolean(data.is_simulated), data.data_source);
+        }
         if (data.market_status) {
           get().setMarketStatus(data.market_status);
-        }
-        if (data.tickers && data.tickers.length > 0) {
-          get().setIndianTickers(data.tickers, Boolean(data.is_simulated), data.data_source);
         }
       }
     } catch {}
@@ -362,53 +558,50 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       return;
     }
 
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-
-    get().setConnectionStatus("CONNECTING");
-
     try {
       const wsUrl = `${getWsBaseUrl()}/ws/live-feed`;
-
       liveFeedSocket = new WebSocket(wsUrl);
 
       liveFeedSocket.onopen = () => {
-        get().setConnectionStatus("CONNECTED");
+        set({ connectionStatus: "CONNECTED" });
       };
 
       liveFeedSocket.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
-          if (data.type === "INITIAL_SNAPSHOT" && Array.isArray(data.tickers)) {
-            get().setIndianTickers(data.tickers, Boolean(data.is_simulated), data.data_source);
-          } else if (data.type === "TICK" && data.ticker) {
-            // When Indian market is closed (Weekend, Post-Close, AMO), do NOT allow prices to change
+          const msg = JSON.parse(event.data);
+          if (msg.type === "INITIAL_SNAPSHOT" && Array.isArray(msg.tickers)) {
+            get().setIndianTickers(msg.tickers, Boolean(msg.is_simulated), msg.data_source);
+          } else if (msg.type === "TICK" || msg.event === "TICK") {
             const mStatus = get().marketStatus;
             if (mStatus && !mStatus.is_market_open) {
               return;
             }
-            get().updateIndianTicker(data.ticker);
+            const tickData = msg.ticker || msg.data;
+            if (tickData) {
+              get().updateIndianTicker(tickData);
+            }
+          } else if (msg.type === "MARKET_STATUS" || msg.event === "MARKET_STATUS" || msg.type === "HEARTBEAT") {
+            const statusData = msg.market_status || msg.data;
+            if (statusData) {
+              get().setMarketStatus(statusData);
+            }
           }
         } catch {}
       };
 
-      liveFeedSocket.onerror = () => {
-        get().setConnectionStatus("ERROR");
+      liveFeedSocket.onclose = () => {
+        set({ connectionStatus: "DISCONNECTED" });
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          get().initLiveFeed();
+        }, 5000);
       };
 
-      liveFeedSocket.onclose = () => {
-        get().setConnectionStatus("DISCONNECTED");
-        liveFeedSocket = null;
-        if (!reconnectTimer) {
-          reconnectTimer = setTimeout(() => {
-            get().initLiveFeed();
-          }, 5000);
-        }
+      liveFeedSocket.onerror = () => {
+        set({ connectionStatus: "ERROR" });
       };
     } catch {
-      get().setConnectionStatus("ERROR");
+      set({ connectionStatus: "ERROR" });
     }
   },
 
@@ -431,77 +624,146 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
       const res = await fetch(`${getApiBaseUrl()}/api/v1/fno/chain/${encodeURIComponent(symbol)}${qs}`);
       if (res.ok) {
         const data = await res.json();
-        get().setFnoOptionChain(data);
+        set({ fnoOptionChain: data });
       }
     } catch {}
   },
 
   fetchFnoDepth: async (symbol: string) => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/v1/fno/depth/${encodeURIComponent(symbol)}`);
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/fno/depth/${encodeURIComponent(symbol)}`);
       if (res.ok) {
         const data = await res.json();
-        get().setFnoMarketDepth(data);
+        set({ fnoMarketDepth: data });
       }
     } catch {}
   },
 
   fetchGnnSignals: async () => {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/v1/fno/gnn-signals`);
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/fno/gnn-signals`);
       if (res.ok) {
         const data = await res.json();
-        get().setGNNContagionSignal(data);
+        set({ gnnContagionSignal: data });
       }
     } catch {}
   },
 
+  fetchGnnRiskMetrics: async () => {
+    try {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/v1/portfolio/risk/gnn-metrics`);
+      if (res.ok) {
+        const data = await res.json();
+        set({ gnnRisk: data });
+      }
+    } catch {}
+  },
 
   addPosition: (pos: PositionInput) => {
+    if (!pos || !pos.symbol || !pos.quantity || pos.quantity <= 0 || !pos.entry_price || pos.entry_price <= 0) {
+      return;
+    }
+    const custId = get().currentCustomer?.customer_id;
     set((state) => {
-      const symClean = pos.symbol.replace("-EQ", "");
+      const symClean = pos.symbol.trim().toUpperCase().replace("-EQ", "");
       const ticker = state.indianTickers[symClean] || state.indianTickers[pos.symbol];
       const curPrice = ticker ? ticker.price : pos.entry_price;
-      const leverage = pos.leverage || 1.0;
-      const mult = pos.side === "LONG" ? 1 : -1;
-      const pnl = Number(((curPrice - pos.entry_price) * pos.quantity * mult * leverage).toFixed(2));
-      
-      const newPos: Position = {
-        symbol: symClean,
-        quantity: pos.quantity,
-        entry_price: pos.entry_price,
-        current_price: curPrice,
-        unrealized_pnl: pnl,
-        realized_pnl: 0,
-        side: pos.side,
-        leverage: leverage
-      };
+      const leverage = Math.max(1.0, pos.leverage || 1.0);
+      const side = (pos.side || "LONG").toUpperCase() as "LONG" | "SHORT";
 
-      const existingIdx = state.portfolio.positions.findIndex(p => p.symbol === symClean && p.side === pos.side);
-      let updatedPositions: Position[];
-      
-      if (existingIdx >= 0) {
-        const existing = state.portfolio.positions[existingIdx];
-        const totalQty = existing.quantity + pos.quantity;
-        const avgEntry = Number((((existing.entry_price * existing.quantity) + (pos.entry_price * pos.quantity)) / totalQty).toFixed(2));
-        const updatedPnl = Number(((curPrice - avgEntry) * totalQty * mult * leverage).toFixed(2));
-        
-        updatedPositions = [...state.portfolio.positions];
-        updatedPositions[existingIdx] = {
-          ...existing,
-          quantity: totalQty,
-          entry_price: avgEntry,
+      // Match existing position for this symbol
+      const existingIdx = state.portfolio.positions.findIndex(
+        p => p.symbol.trim().toUpperCase().replace("-EQ", "") === symClean
+      );
+
+      let updatedPositions = [...state.portfolio.positions];
+      let cumulativeRealized = state.portfolio.realized_pnl || 0;
+
+      if (existingIdx === -1) {
+        // Brand new position
+        const mult = side === "LONG" ? 1 : -1;
+        const pnl = Number(((curPrice - pos.entry_price) * pos.quantity * mult * leverage).toFixed(2));
+        const newPos: Position = {
+          symbol: symClean,
+          quantity: pos.quantity,
+          entry_price: pos.entry_price,
           current_price: curPrice,
-          unrealized_pnl: updatedPnl
+          unrealized_pnl: pnl,
+          realized_pnl: 0,
+          side: side,
+          leverage: leverage
         };
+        updatedPositions = [newPos, ...updatedPositions];
       } else {
-        updatedPositions = [newPos, ...state.portfolio.positions];
+        const existing = updatedPositions[existingIdx];
+
+        if (existing.side === side) {
+          // Adding to position in the same direction: safe weighted average entry price
+          const totalQty = existing.quantity + pos.quantity;
+          const avgEntry = totalQty > 0
+            ? Number((((existing.entry_price * existing.quantity) + (pos.entry_price * pos.quantity)) / totalQty).toFixed(2))
+            : pos.entry_price;
+          const mult = side === "LONG" ? 1 : -1;
+          const updatedPnl = Number(((curPrice - avgEntry) * totalQty * mult * leverage).toFixed(2));
+
+          updatedPositions[existingIdx] = {
+            ...existing,
+            quantity: totalQty,
+            entry_price: avgEntry,
+            current_price: curPrice,
+            unrealized_pnl: updatedPnl,
+            leverage: leverage
+          };
+        } else {
+          // Opposing side: position netting / closing / flipping
+          const mult = existing.side === "LONG" ? 1 : -1;
+          const closedQty = Math.min(existing.quantity, pos.quantity);
+          const realizedDelta = Number(((pos.entry_price - existing.entry_price) * closedQty * mult * (existing.leverage || 1.0)).toFixed(2));
+
+          if (pos.quantity < existing.quantity) {
+            // Partial close (trim)
+            const remainingQty = existing.quantity - pos.quantity;
+            const updatedUnrealized = Number(((curPrice - existing.entry_price) * remainingQty * mult * (existing.leverage || 1.0)).toFixed(2));
+            updatedPositions[existingIdx] = {
+              ...existing,
+              quantity: remainingQty,
+              current_price: curPrice,
+              unrealized_pnl: updatedUnrealized,
+              realized_pnl: Number(((existing.realized_pnl || 0) + realizedDelta).toFixed(2))
+            };
+          } else if (pos.quantity === existing.quantity) {
+            // Full close: remove position and fold all realized P&L into cumulative
+            cumulativeRealized = Number((cumulativeRealized + (existing.realized_pnl || 0) + realizedDelta).toFixed(2));
+            updatedPositions = updatedPositions.filter((_, idx) => idx !== existingIdx);
+          } else {
+            // Position flip: close old position, open leftover quantity in new direction
+            cumulativeRealized = Number((cumulativeRealized + (existing.realized_pnl || 0) + realizedDelta).toFixed(2));
+            const excessQty = pos.quantity - existing.quantity;
+            const newMult = side === "LONG" ? 1 : -1;
+            const newPnl = Number(((curPrice - pos.entry_price) * excessQty * newMult * leverage).toFixed(2));
+
+            updatedPositions[existingIdx] = {
+              symbol: symClean,
+              quantity: excessQty,
+              entry_price: pos.entry_price,
+              current_price: curPrice,
+              unrealized_pnl: newPnl,
+              realized_pnl: 0,
+              side: side,
+              leverage: leverage
+            };
+          }
+        }
       }
 
-      savePositions(updatedPositions);
+      savePositions(updatedPositions, custId);
 
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
       return {
-        portfolio: calculatePortfolioMetrics(updatedPositions, state.indianTickers)
+        portfolio: calculatePortfolioMetrics(updatedPositions, state.indianTickers, cash, cumulativeRealized)
       };
     });
   },
@@ -573,29 +835,70 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
   },
 
   deletePosition: (symbol: string) => {
+    const custId = get().currentCustomer?.customer_id;
+    const cleanSym = symbol.trim().toUpperCase().replace("-EQ", "");
     set((state) => {
-      const filtered = state.portfolio.positions.filter(p => p.symbol !== symbol);
-      savePositions(filtered);
+      const deleted = state.portfolio.positions.find(
+        p => p.symbol.trim().toUpperCase().replace("-EQ", "") === cleanSym
+      );
+      const retainedRealized = deleted ? (deleted.realized_pnl || 0) : 0;
+      const newCumulativeRealized = Number(((state.portfolio.realized_pnl || 0) + retainedRealized).toFixed(2));
+      const filtered = state.portfolio.positions.filter(
+        p => p.symbol.trim().toUpperCase().replace("-EQ", "") !== cleanSym
+      );
+      savePositions(filtered, custId);
+
+      if (custId) {
+        const baseUrl = getApiBaseUrl();
+        const token = getSavedAuthToken();
+        const headers: Record<string, string> = {};
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+        fetch(`${baseUrl}/api/v1/portfolio/customer/${custId}/positions/${cleanSym}`, { method: "DELETE", headers }).catch(() => {});
+      } else {
+        const baseUrl = getApiBaseUrl();
+        fetch(`${baseUrl}/api/v1/portfolio/positions/${cleanSym}`, { method: "DELETE" }).catch(() => {});
+      }
+
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
       return {
-        portfolio: calculatePortfolioMetrics(filtered, state.indianTickers)
+        portfolio: calculatePortfolioMetrics(filtered, state.indianTickers, cash, newCumulativeRealized)
       };
     });
   },
   clearPortfolio: () => {
-    savePositions([]);
-    set((state) => ({
-      portfolio: calculatePortfolioMetrics([], state.indianTickers)
-    }));
+    const custId = get().currentCustomer?.customer_id;
+    savePositions([], custId);
+
+    if (custId) {
+      const baseUrl = getApiBaseUrl();
+      const token = getSavedAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      fetch(`${baseUrl}/api/v1/portfolio/customer/${custId}/clear`, { method: "POST", headers }).catch(() => {});
+    } else {
+      const baseUrl = getApiBaseUrl();
+      fetch(`${baseUrl}/api/v1/portfolio/positions/clear`, { method: "POST" }).catch(() => {});
+    }
+
+    set((state) => {
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
+      return {
+        portfolio: calculatePortfolioMetrics([], state.indianTickers, cash, 0)
+      };
+    });
   },
 
   importPortfolioPositions: (imported: PositionInput[]) => {
+    const custId = get().currentCustomer?.customer_id;
     set((state) => {
-      const newPositions: Position[] = imported.map(pos => {
-        const symClean = pos.symbol.replace("-EQ", "");
+      const valid = imported.filter(pos => pos && pos.symbol && pos.quantity > 0 && pos.entry_price > 0);
+      const newPositions: Position[] = valid.map(pos => {
+        const symClean = pos.symbol.trim().toUpperCase().replace("-EQ", "");
         const ticker = state.indianTickers[symClean] || state.indianTickers[pos.symbol];
         const curPrice = ticker ? ticker.price : pos.entry_price;
-        const leverage = pos.leverage || 1.0;
-        const mult = pos.side === "LONG" ? 1 : -1;
+        const leverage = Math.max(1.0, pos.leverage || 1.0);
+        const side = (pos.side || "LONG").toUpperCase() as "LONG" | "SHORT";
+        const mult = side === "LONG" ? 1 : -1;
         const pnl = Number(((curPrice - pos.entry_price) * pos.quantity * mult * leverage).toFixed(2));
         return {
           symbol: symClean,
@@ -604,15 +907,16 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
           current_price: curPrice,
           unrealized_pnl: pnl,
           realized_pnl: 0,
-          side: pos.side,
+          side: side,
           leverage: leverage
         };
       });
 
-      savePositions(newPositions);
+      savePositions(newPositions, custId);
 
+      const cash = state.currentCustomer ? state.currentCustomer.cash_balance : 500000;
       return {
-        portfolio: calculatePortfolioMetrics(newPositions, state.indianTickers)
+        portfolio: calculatePortfolioMetrics(newPositions, state.indianTickers, cash, 0)
       };
     });
   },
@@ -638,39 +942,32 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
 
   hydrateFromStorage: () => {
     if (typeof window !== "undefined") {
-      const saved = getSavedPositions();
       const savedWatchlist = getSavedWatchlist();
-      set((state) => ({
-        watchlist: savedWatchlist,
-        portfolio: calculatePortfolioMetrics(saved, state.indianTickers)
-      }));
+      set({ watchlist: savedWatchlist });
+
+      // Fetch customer profiles list
+      get().fetchCustomerProfiles();
+
+      // Check if user previously logged in
+      const savedCustStr = localStorage.getItem(CUSTOMER_STORAGE_KEY);
+      if (savedCustStr) {
+        try {
+          const parsedCust: CustomerProfile = JSON.parse(savedCustStr);
+          set({ currentCustomer: parsedCust });
+          get().refreshCustomerPortfolioLive(parsedCust.customer_id);
+          return;
+        } catch {}
+      }
+
+      // Default initial load: pull default customer portfolio with live quotes
+      get().refreshCustomerPortfolioLive("cust_sahitya");
     }
   },
 
   fetchSavedPositionsFromBackend: async () => {
     try {
-      const baseUrl = getApiBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/portfolio/positions`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          const currentTickers = get().indianTickers;
-          const backendPositions: Position[] = data.map((d: any) => ({
-            symbol: d.symbol,
-            quantity: d.quantity,
-            entry_price: d.entry_price,
-            current_price: d.current_price,
-            unrealized_pnl: d.unrealized_pnl || 0,
-            realized_pnl: d.realized_pnl || 0,
-            side: d.side || "LONG",
-            leverage: d.leverage || 1.0
-          }));
-          savePositions(backendPositions);
-          set({
-            portfolio: calculatePortfolioMetrics(backendPositions, currentTickers)
-          });
-        }
-      }
+      const custId = get().currentCustomer?.customer_id || "cust_sahitya";
+      await get().refreshCustomerPortfolioLive(custId);
     } catch {}
   }
 }));

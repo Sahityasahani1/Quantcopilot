@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Dict, Any
+from typing import AsyncGenerator, Dict, Any, Optional
 import asyncio
-from fastapi import FastAPI
+
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from app.config import settings
@@ -9,8 +10,9 @@ from app.database import init_db_pools, close_db_pools, get_pg_pool, get_redis_c
 from app.auth.middleware import AuthGateMiddleware
 from app.observability import METRICS, MetricsMiddleware, configure_structured_logging
 from app.routers import portfolio, websocket, nse_market, fno, strategy, auth, orders, risk
-from app.schemas import SystemHealthSchema
+from app.schemas import SystemHealthSchema, IndianMarketPayloadSchema
 from app.services.news_scheduler import news_scheduler
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -23,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await websocket.manager.stop_redis_consumer()
     await news_scheduler.stop()
     await close_db_pools()
+
 
 app: FastAPI = FastAPI(
     title=settings.PROJECT_NAME,
@@ -50,6 +53,16 @@ app.include_router(nse_market.router, prefix=settings.API_V1_STR)
 app.include_router(fno.router, prefix=settings.API_V1_STR)
 app.include_router(strategy.router, prefix=settings.API_V1_STR)
 app.include_router(websocket.router)
+
+
+@app.get(f"{settings.API_V1_STR}/market/tickers", response_model=IndianMarketPayloadSchema, tags=["Market Alias"])
+async def market_tickers_alias(
+    exchange: Optional[str] = None,
+    redis_client = Depends(get_redis_client)
+) -> IndianMarketPayloadSchema:
+    """Compatibility alias route mapping /market/tickers to /nse/tickers."""
+    return await nse_market.get_indian_market_tickers(exchange=exchange, redis_client=redis_client)
+
 
 @app.get("/health", response_model=SystemHealthSchema)
 @app.get("/health/ready", response_model=SystemHealthSchema)
@@ -87,6 +100,7 @@ async def liveness_check() -> Dict[str, str]:
 @app.get("/metrics", response_class=PlainTextResponse)
 async def prometheus_metrics() -> str:
     return METRICS.render_prometheus()
+
 
 if __name__ == "__main__":
     import os

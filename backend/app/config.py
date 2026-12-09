@@ -1,6 +1,7 @@
 from typing import List, Optional, Union
+
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -18,7 +19,14 @@ class Settings(BaseSettings):
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "quantcopilot"
     REDIS_URL: str = "redis://localhost:6379/0"
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    CORS_ORIGINS: List[str] = [
+        "http://localhost:3000",
+        "http://localhost:8000",
+        "http://localhost:8080",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:8080",
+    ]
 
     # Stateless gateway -> ML worker RPC. When unset the gateway falls back to
     # in-process engines (single-process dev) if the optional ML packages exist.
@@ -58,9 +66,12 @@ class Settings(BaseSettings):
         if env == "production" and "*" in self.CORS_ORIGINS:
             raise RuntimeError("Wildcard CORS_ORIGINS='*' is forbidden in production.")
 
-    class Config:
-        case_sensitive = True
-        env_file = ".env"
+    model_config = SettingsConfigDict(
+        case_sensitive=True,
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
 
 settings: Settings = Settings()

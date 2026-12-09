@@ -287,13 +287,17 @@ async def get_indian_market_tickers(
         from app.routers.websocket import manager
         if manager.live_state:
             for _, data in manager.live_state.items():
+                src = str(data.get("data_source") or "ws_live_state")
+                if settings.DATA_STRICT_MODE and src in ("disk_quote_cache", "historical_csv_close", "non_prod_reference"):
+                    continue
                 d = dict(data)
                 ts_val = int(d.get("timestamp", now_ms))
                 d["data_staleness_ms"] = max(0, now_ms - ts_val)
                 d.setdefault("data_source", "ws_live_state")
                 d.setdefault("is_simulated", False)
                 tickers.append(IndianMarketTickerSchema(**d))
-            data_source = "ws_live_state"
+            if tickers:
+                data_source = "ws_live_state"
 
     if not tickers:
         if settings.DATA_STRICT_MODE:
