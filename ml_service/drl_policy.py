@@ -74,10 +74,12 @@ class DeepRLTradingAgent(nn.Module):
         _ortho_init(self.cont_mu_head, 0.01)
         _ortho_init(self.value_head, 1.0)
         self.log_std = nn.Parameter(torch.tensor([-0.6], dtype=torch.float32))
+        self.register_buffer("logit_temperature", torch.tensor([1.0], dtype=torch.float32))
 
     def forward(self, state: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         h = self.trunk(state)
-        logits = self.policy_head(h)
+        temp = torch.clamp(self.logit_temperature, min=0.25, max=5.0)
+        logits = self.policy_head(h) / temp
         probs = F.softmax(logits, dim=-1)
         value = self.value_head(h)
         mu = torch.tanh(self.cont_mu_head(h))

@@ -143,6 +143,7 @@ class HeterogeneousEnsemble:
         dates_train: Optional[Sequence] = None,
         sample_weight: Optional[np.ndarray] = None,
         raw_returns: Optional[Dict[int, np.ndarray]] = None,
+        uniqueness_weights: Optional[np.ndarray] = None,
     ) -> None:
         """Fits heterogeneous models on cross-sectionally centered/rank features & raw bands."""
         self._fit_eq_ref(X_train)
@@ -152,6 +153,16 @@ class HeterogeneousEnsemble:
             max_dt = pd.to_datetime(dates_train[-1])
             days_back = np.asarray((max_dt - pd.to_datetime(dates_train)).days, dtype=np.float64)
             sample_weight = np.exp(-0.10 * np.maximum(0.0, days_back / 365.25))
+
+        if uniqueness_weights is not None:
+            uw = np.clip(np.asarray(uniqueness_weights, dtype=np.float64), 0.05, 1.0)
+            if sample_weight is None:
+                sample_weight = uw
+            else:
+                sample_weight = np.asarray(sample_weight, dtype=np.float64) * uw
+            mean_w = float(np.mean(sample_weight))
+            if np.isfinite(mean_w) and mean_w > 1e-8:
+                sample_weight = sample_weight / mean_w
 
         dt_s = pd.Series(dates_train) if dates_train is not None else None
 

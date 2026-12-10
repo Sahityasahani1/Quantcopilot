@@ -43,9 +43,14 @@ from ml_service.ensemble_forecaster import ANCHOR_HORIZONS, ENSEMBLE_PKL_PATH, H
 from ml_service.feature_engine_v2 import ALPHA_FEATURE_NAMES_V2, build_alpha_feature_matrix_v2
 from ml_service.macro_loader import load_cached_macro_df, load_cached_nifty_df
 from ml_service.meta_labeling import META_LABEL_PATH, MetaLabelSizingPolicy
-from ml_service.targets import compute_excess_return_targets, compute_triple_barrier_labels
+from ml_service.targets import (
+    compute_excess_return_targets,
+    compute_label_uniqueness_weights,
+    compute_triple_barrier_labels,
+)
 from ml_service.validation import (
     PurgedWalkForwardSplitter,
+    compute_pbo,
     deflated_sharpe_ratio,
     directional_accuracy,
     empirical_coverage,
@@ -367,6 +372,51 @@ def _train_ppo_gae_agent(
     rng = np.random.default_rng(42)
 
     all_losses: List[float] = []
+
+    # Behavior-cloning warm-start from ensemble directional edge so raw actor
+    # logits start non-collapsed across BUY_LONG / SELL_SHORT / HOLD_WAIT / HEDGE_REDUCE.
+    bc_states: List[np.ndarray] = []
+    bc_actions: List[int] = []
+    for _, (df_w, mat_w, _) in elig[: min(16, len(elig))]:
+        train_end = int(len(df_w) * 0.72)
+        if train_end < 60:
+            continue
+        closes = pd.to_numeric(df_w["Close"], errors="coerce").ffill().to_numpy(dtype=np.float64)[:train_end]
+        mat_tr = mat_w[:train_end]
+        log_r = np.log(closes / np.maximum(np.roll(closes, 1), 1e-6))
+        log_r[0] = 0.0
+        dvols = pd.Series(log_r).ewm(span=20, min_periods=5).std(bias=False).fillna(0.015).clip(0.005, 0.08).to_numpy()
+        tab_preds, _ = ens.predict_tabular_batch(mat_tr)
+        anchor_q = ens.blend_anchor_quantiles(tab_preds, nn_quantiles_full=None)
+        q5 = anchor_q[5][:, 2]
+        q20 = anchor_q[20][:, 2]
+        w5 = np.maximum(0.25, anchor_q[5][:, 3] - anchor_q[5][:, 1])
+        step = max(1, train_end // 64)
+        for t in range(20, train_end - 1, step):
+            edge = float(0.55 * q5[t] + 0.45 * q20[t])
+            if float(dvols[t]) > 0.032 and float(w5[t]) > 1.8:
+                act = 3
+            elif edge >= 0.025:
+                act = 0
+            elif edge <= -0.025:
+                act = 1
+            else:
+                act = 2
+            bc_states.append(_build_state_vector(mat_tr[t], 0.0, 0.0, 0, edge, float(w5[t]), float(dvols[t]), state_dim))
+            bc_actions.append(act)
+
+    if bc_states:
+        bc_st_t = torch.from_numpy(np.asarray(bc_states, dtype=np.float32)).to(dev)
+        bc_act_t = torch.from_numpy(np.asarray(bc_actions, dtype=np.int64)).to(dev)
+        agent.train()
+        for _ in range(4):
+            _, _, bc_logits, _ = agent(bc_st_t)
+            bc_loss = F.cross_entropy(bc_logits, bc_act_t)
+            opt.zero_grad()
+            bc_loss.backward()
+            torch.nn.utils.clip_grad_norm_(agent.parameters(), 0.5)
+            opt.step()
+
     for ep in range(episodes):
         sym, (df_w, mat_w, _) = elig[ep % len(elig)]
         train_end = int(len(df_w) * 0.72)
@@ -390,7 +440,7 @@ def _train_ppo_gae_agent(
         pos_w = 0.0
         entry_px = 0.0
         bars_in = 0
-        ent_coef = 0.025 * max(0.20, 1.0 - ep / max(1, episodes))
+        ent_coef = 0.06 * max(0.25, 1.0 - ep / max(1, episodes))
 
         agent.eval()
         for t in range(st, ed):
@@ -491,6 +541,8 @@ def _train_ppo_gae_agent(
             opt.step()
             all_losses.append(float(loss.item()))
 
+    with torch.no_grad():
+        agent.logit_temperature.fill_(0.85)
     agent.eval()
     return agent, {"ppo_mean_loss": round(float(np.mean(all_losses)) if all_losses else 0.0, 5), "episodes": episodes}
 
@@ -590,6 +642,10 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         y_targets_all = {h: meta[f"target_ret_h{h}"].to_numpy(dtype=np.float64) for h in ANCHOR_HORIZONS}
         y_raw_all = {h: meta[f"raw_ret_h{h}"].to_numpy(dtype=np.float64) for h in ANCHOR_HORIZONS}
         y_tb_all = meta["tb_label"].to_numpy(dtype=np.int64)
+        bar_idx = meta.groupby("Symbol").cumcount().to_numpy(dtype=np.int64)
+        uniqueness_all = compute_label_uniqueness_weights(
+            meta["Symbol"].to_numpy(), bar_idx, bar_idx + 20
+        )
 
         oof_comp: Dict[int, Dict[str, List[np.ndarray]]] = {
             h: {"y_true": [], "y_raw": [], "hist_drift": [], "dates": [], "syms": [], "lgb_q": [], "cat_q": [], "ridge_p": [], "nn_q": [], "sigma": [], "beta": []}
@@ -624,6 +680,7 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 y_tb_all[tr_idx],
                 dates_train=dates[tr_idx],
                 raw_returns=r_tr_dict,
+                uniqueness_weights=uniqueness_all[tr_idx],
             )
             tab_val, tb_val_probs = ens_fold.predict_tabular_batch(X[val_idx], dates=dates[val_idx])
 
@@ -860,9 +917,20 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         tactical_port = _evaluate_cross_asset_tactical_portfolio(
             oof_panel_df, vix_series=oof_panel_df["vix_norm"], n_trials=n_trials
         )
+        pbo_trials: List[np.ndarray] = []
+        sig_panel = 0.50 * oof_panel_df["p20"].to_numpy() + 0.35 * oof_panel_df["p5"].to_numpy() + 0.15 * oof_panel_df["p1"].to_numpy()
+        r1_panel = oof_panel_df["r1"].to_numpy()
+        dt_panel = pd.to_datetime(oof_panel_df["Date"])
+        for thr in (0.0, 0.01, 0.02, 0.03, 0.05, 0.08):
+            pos_v = np.where(sig_panel >= thr, 1.0, np.where(sig_panel <= -thr, -1.0, 0.0))
+            strat_df = pd.DataFrame({"Date": dt_panel, "r": pos_v * r1_panel})
+            pbo_trials.append(strat_df.groupby("Date")["r"].mean().sort_index().to_numpy(dtype=np.float64))
+        pbo_audit = compute_pbo(np.vstack(pbo_trials)) if pbo_trials else {"pbo": float("nan")}
 
         # Fit final full-history production models + save checkpoints & .meta.json
-        ens_prod.fit_fold_models(X, y_targets_all, y_tb_all, dates_train=dates, raw_returns=y_raw_all)
+        ens_prod.fit_fold_models(
+            X, y_targets_all, y_tb_all, dates_train=dates, raw_returns=y_raw_all, uniqueness_weights=uniqueness_all
+        )
         ens_prod.oof_metrics = {"horizons": horizon_metrics, "cqr": cqr_metrics, "tactical_oos": tactical_port}
         ens_prod.save(ENSEMBLE_PKL_PATH)
 
@@ -963,6 +1031,7 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 "binary_bull_bear": round(tb_acc_bin, 4),
             },
             "cqr": cqr_metrics,
+            "pbo": pbo_audit,
             "meta_labeling": meta_fit_stats,
             "ppo": ppo_stats,
             "drl_single_asset_oos": {

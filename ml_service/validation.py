@@ -8,6 +8,7 @@ Provides:
   - Probabilistic Sharpe Ratio (PSR) & Deflated Sharpe Ratio (DSR) correcting for non-normality & multi-testing
 """
 
+from itertools import combinations
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 import math
 import numpy as np
@@ -298,4 +299,87 @@ def deflated_sharpe_ratio(
         "psr": round(psr, 4),
         "dsr_prob": round(dsr_prob, 4),
         "dsr_z": round(dsr_z, 4),
+    }
+
+
+def _sharpe_of_series(r: np.ndarray) -> float:
+    """Annualization-free Sharpe used only for relative ranking inside CSCV."""
+    if r.ndim != 1 or r.size < 2:
+        return 0.0
+    sd = float(np.std(r, ddof=0))
+    if sd <= 1e-12:
+        return 0.0
+    return float(np.mean(r) / sd)
+
+
+def compute_pbo(
+    returns_matrix: np.ndarray,
+    n_splits: int = 8,
+    max_combos: int = 2000,
+    seed: int = 42,
+) -> Dict[str, float]:
+    """Combinatorially Symmetric Cross-Validation (CSCV) Probability of Backtest Overfitting.
+
+    Bailey, Borwein, Lopez de Prado & Zhu (2014). Given an ``(n_trials, n_periods)``
+    matrix of strategy/net returns, split the period axis into ``n_splits`` contiguous
+    blocks, form every (or a random sample of) symmetric in-sample / out-of-sample
+    half-splits, pick the best in-sample trial, and measure how often it lands below
+    the out-of-sample median. ``PBO < 0.5`` means the selection rule is not
+    systematically overfitting; ``PBO >= 0.5`` means the "winner" is noise.
+
+    A single column (``n_trials < 2``) cannot be ranked and returns ``pbo = nan``.
+    """
+    R = np.asarray(returns_matrix, dtype=np.float64)
+    if R.ndim != 2:
+        raise ValueError("returns_matrix must be 2-D (n_trials, n_periods)")
+    n_trials, n_periods = R.shape
+    if n_trials < 2 or n_periods < 4:
+        return {
+            "pbo": float("nan"),
+            "n_trials": int(n_trials),
+            "n_periods": int(n_periods),
+            "n_combos": 0,
+            "mean_oos_rank_pct": float("nan"),
+            "median_lambda": float("nan"),
+        }
+
+    n_splits = int(min(max(4, n_splits), n_periods))
+    if n_splits % 2:
+        n_splits -= 1
+    half = n_splits // 2
+    blocks = np.array_split(np.arange(n_periods), n_splits)
+
+    combos: List[Tuple[int, ...]] = list(combinations(range(n_splits), half))
+    rng = np.random.default_rng(seed)
+    if len(combos) > max_combos:
+        pick = rng.choice(len(combos), size=max_combos, replace=False)
+        combos = [combos[i] for i in np.sort(pick)]
+
+    lambdas: List[float] = []
+    oos_rank_pct: List[float] = []
+    for combo in combos:
+        is_blocks = [blocks[i] for i in combo]
+        oos_blocks = [blocks[i] for i in range(n_splits) if i not in combo]
+        is_idx = np.concatenate(is_blocks)
+        oos_idx = np.concatenate(oos_blocks)
+
+        is_perf = np.array([_sharpe_of_series(R[t, is_idx]) for t in range(n_trials)])
+        oos_perf = np.array([_sharpe_of_series(R[t, oos_idx]) for t in range(n_trials)])
+        best = int(np.argmax(is_perf))
+
+        # 1 = worst OOS, n_trials = best OOS
+        rank = 1 + int(np.sum(oos_perf < oos_perf[best]))
+        omega = rank / (n_trials + 1.0)
+        omega = min(max(omega, 1e-6), 1.0 - 1e-6)
+        lambdas.append(float(np.log(omega / (1.0 - omega))))
+        oos_rank_pct.append(rank / n_trials)
+
+    lam = np.asarray(lambdas, dtype=np.float64)
+    return {
+        "pbo": float(np.mean(lam <= 0.0)),
+        "n_trials": int(n_trials),
+        "n_periods": int(n_periods),
+        "n_combos": int(len(combos)),
+        "mean_oos_rank_pct": float(np.mean(oos_rank_pct)),
+        "median_lambda": float(np.median(lam)),
     }
