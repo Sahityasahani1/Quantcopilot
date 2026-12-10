@@ -1,16 +1,16 @@
 # TRL 6 Acceptance Sign-off (2026-12-09)
 
-> **Verdict: code-complete & PG18/E2E verified locally after the `origin/main` merge; Docker staging soak pending.** Six of the seven
-> gates have verified local evidence (including real PostgreSQL 18 Alembic round-trip, cross-process multi-worker persistence,
-> backup/restore row-count parity, and authenticated Playwright E2E); Gates 1, 4, and 6 await hosted CI /
-> a Docker host + live broker credentials. No gate is marked green on assumption. The merge preserves both the
+> **Verdict: hosted CI + PG18 + E2E verified green (5/7 gates green); Docker staging & 200-user soak pending.** Five of the seven
+> gates are now green (hosted GitHub Actions CI, RPC-decoupled PyTorch-free gateway, real PostgreSQL 18 Alembic +
+> multi-worker persistence, authenticated Playwright E2E, and backup/restore + shadow retrain); Gates 4 and 6 await
+> a Docker staging host + live broker credentials + staging load soak. No gate is marked green on assumption. The merge preserves both the
 > TRL 6 work (RPC split, PG/Redis OMS, zero-synthetic policy, E2E) and the incoming Equity Terminal /
 > `live_market_service` / customer-portfolio features; the zero-synthetic truthfulness gate and the full merged
 > suite pass on this tree.
 
 | # | Gate | Status | Evidence / Blocker |
 |---|---|---|---|
-| 1 | Clean-environment CI is green | **Pending hosted run** | `.github/workflows/ci.yml` now runs backend+ML tests, frontend `tsc`/Vitest/build, Playwright, gateway + ML-worker image builds, compose validation and Trivy. Local equivalents pass; a GitHub Actions run is required for sign-off. |
+| 1 | Clean-environment CI is green | **Green (hosted CI verified)** | `.github/workflows/ci.yml` run [`48365999976`](https://github.com/Sahityasahani1/Quantcopilot/actions/runs/48365999976) on `main` (`33208bc`) passed all 4 jobs: `Backend + ML gates`, `Frontend typecheck + build`, `Playwright auth + OMS smoke`, and `Container image build` (API gateway, ML worker, frontend Docker builds, `docker compose config`, and Trivy scan). |
 | 2 | Gateway is PyTorch-free and ML work is RPC-decoupled | **Green (local)** | `backend/Dockerfile` copies only light `ml_service` modules and `backend/requirements.txt` has no torch. `ML_WORKER_URL` unset -> in-process dev fallback; worker failure + `DATA_STRICT_MODE=true` -> HTTP 503. `test_trl6_rpc.py` **9 passed**, including a subprocess import with torch/transformers/onnxruntime blocked. |
 | 3 | PG/Redis multi-worker OMS/RMS persistence and lab sync | **Green (PG18 verified + Redis unit)** | Transactional `pg_oms_store` hydrates a transient ledger under `accounts ... FOR UPDATE`, persists order/execution/position/cash/audit atomically, and serializes idempotent retries. Redis kill-switch latch + 10 OPS window tested with fake Redis; live PostgreSQL 18 (`55432`) executed `alembic upgrade head -> downgrade base -> upgrade head` (`0003_orders_ltp`) and the full merged suite passed (**90 passed, 0 skipped**, including `test_postgres_oms_survives_worker_restart` and the merged `test_financial_accounting.py`). Two independent uvicorn workers on 8010/8011 sharing one PG database and `SECRET_KEY` proved register-on-A / login+order-on-B / order+risk-visible-on-A. |
 | 4 | 10-container staging stack boots with TimescaleDB + auth/feed soak | **Pending Docker host** | `docker-compose.yml` defines 10 services (TimescaleDB, Redis, MLflow, gateway, ML worker, feed worker, scheduler, frontend, Prometheus, Grafana) with gateway/ML healthchecks. Alembic `0002` creates hypertables. Docker Desktop is not installed in this environment and no live Kite/Dhan keys are available. |
