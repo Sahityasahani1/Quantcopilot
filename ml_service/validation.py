@@ -303,13 +303,21 @@ def deflated_sharpe_ratio(
 
 
 def _sharpe_of_series(r: np.ndarray) -> float:
-    """Annualization-free Sharpe used only for relative ranking inside CSCV."""
-    if r.ndim != 1 or r.size < 2:
+    """Annualization-free Sharpe used only for relative ranking inside CSCV.
+
+    Non-finite observations are dropped rather than propagated: a single NaN
+    would otherwise make every comparison against this trial's performance
+    ``False`` and silently mark the in-sample winner as an OOS loser, inflating
+    PBO for reasons unrelated to overfitting.
+    """
+    arr = np.asarray(r, dtype=np.float64).reshape(-1)
+    arr = arr[np.isfinite(arr)]
+    if arr.size < 2:
         return 0.0
-    sd = float(np.std(r, ddof=0))
+    sd = float(np.std(arr, ddof=0))
     if sd <= 1e-12:
         return 0.0
-    return float(np.mean(r) / sd)
+    return float(np.mean(arr) / sd)
 
 
 def compute_pbo(

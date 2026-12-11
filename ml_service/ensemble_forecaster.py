@@ -15,7 +15,7 @@ without train-serve skew, plus IC-weighted diverse stacking and fast TreeSHAP ex
 import logging
 import os
 import pickle
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -143,28 +143,42 @@ class HeterogeneousEnsemble:
         dates_train: Optional[Sequence] = None,
         sample_weight: Optional[np.ndarray] = None,
         raw_returns: Optional[Dict[int, np.ndarray]] = None,
-        uniqueness_weights: Optional[np.ndarray] = None,
+        uniqueness_weights: Optional[Union[np.ndarray, Dict[int, np.ndarray]]] = None,
     ) -> None:
-        """Fits heterogeneous models on cross-sectionally centered/rank features & raw bands."""
+        """Fits heterogeneous models on cross-sectionally centered/rank features & raw bands.
+
+        ``uniqueness_weights`` may be a single array shared by every horizon (legacy
+        behaviour) or a ``{horizon: array}`` mapping. Overlap is horizon-specific:
+        a 1-bar label never overlaps while a 20-bar label overlaps up to 20 deep, so
+        reusing the h=20 weights for h=1 over-penalises short-horizon samples.
+        """
         self._fit_eq_ref(X_train)
         X_cs = self._transform_equity_cs(X_train, dates=dates_train)
 
-        if sample_weight is None and dates_train is not None and len(dates_train) > 0:
+        base_weight: Optional[np.ndarray] = sample_weight
+        if base_weight is None and dates_train is not None and len(dates_train) > 0:
             max_dt = pd.to_datetime(dates_train[-1])
             days_back = np.asarray((max_dt - pd.to_datetime(dates_train)).days, dtype=np.float64)
-            sample_weight = np.exp(-0.10 * np.maximum(0.0, days_back / 365.25))
-
-        if uniqueness_weights is not None:
-            uw = np.clip(np.asarray(uniqueness_weights, dtype=np.float64), 0.05, 1.0)
-            if sample_weight is None:
-                sample_weight = uw
-            else:
-                sample_weight = np.asarray(sample_weight, dtype=np.float64) * uw
-            mean_w = float(np.mean(sample_weight))
-            if np.isfinite(mean_w) and mean_w > 1e-8:
-                sample_weight = sample_weight / mean_w
+            base_weight = np.exp(-0.10 * np.maximum(0.0, days_back / 365.25))
 
         dt_s = pd.Series(dates_train) if dates_train is not None else None
+
+        def _weights_for_horizon(h: int) -> Optional[np.ndarray]:
+            w = None if base_weight is None else np.asarray(base_weight, dtype=np.float64).copy()
+            uw_raw = None
+            if isinstance(uniqueness_weights, dict):
+                uw_raw = uniqueness_weights.get(h)
+            elif uniqueness_weights is not None:
+                uw_raw = uniqueness_weights
+            if uw_raw is not None:
+                uw = np.clip(np.asarray(uw_raw, dtype=np.float64), 0.05, 1.0)
+                w = uw if w is None else w * uw
+            if w is None:
+                return None
+            mean_w = float(np.mean(w))
+            if np.isfinite(mean_w) and mean_w > 1e-8:
+                w = w / mean_w
+            return w
 
         self.lgbm_point = {}
         self.lgbm_quantiles = {}
@@ -172,6 +186,7 @@ class HeterogeneousEnsemble:
         self.ridge_models = {}
 
         for h in self.anchor_horizons:
+            sample_weight = _weights_for_horizon(h)
             y_arr = np.asarray(y_targets[h], dtype=np.float64)
             valid = np.isfinite(y_arr)
 
@@ -215,7 +230,10 @@ class HeterogeneousEnsemble:
                 qp["n_estimators"] = min(140, int(qp.get("n_estimators", 200)))
                 qp["force_col_wise"] = True
                 qm = LGBMRegressor(**qp)
-                qm.fit(X_full_v, y_raw_v)
+                # Quantile bands must use the same recency/uniqueness weighting as
+                # the point model, otherwise the interval and the median are fitted
+                # on different effective samples and calibration drifts.
+                qm.fit(X_full_v, y_raw_v, sample_weight=w_v)
                 q_models[q] = qm
             self.lgbm_quantiles[h] = q_models
 

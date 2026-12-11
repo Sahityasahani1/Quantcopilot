@@ -38,7 +38,16 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
 from ml_service.conformal import ConformalCalibrator, CQR_CALIBRATION_PATH
 from ml_service.deep_forecaster import FocalLoss, QuantileHuberLoss, TemporalAttentionForecaster
-from ml_service.drl_policy import DeepRLTradingAgent, DRLExecutionSimulator, _build_state_vector, _indian_cost_rate, compute_gae
+from ml_service.drl_policy import (
+    ACTION_NAMES,
+    DeepRLTradingAgent,
+    DRLExecutionSimulator,
+    _build_state_vector,
+    _indian_cost_rate,
+    balanced_class_weights,
+    compute_gae,
+    fit_policy_temperature,
+)
 from ml_service.ensemble_forecaster import ANCHOR_HORIZONS, ENSEMBLE_PKL_PATH, HeterogeneousEnsemble
 from ml_service.feature_engine_v2 import ALPHA_FEATURE_NAMES_V2, build_alpha_feature_matrix_v2
 from ml_service.macro_loader import load_cached_macro_df, load_cached_nifty_df
@@ -81,7 +90,7 @@ def load_panel_universe(min_rows: int = 300, max_symbols: Optional[int] = None) 
 
     for fp in csv_paths:
         sym = os.path.basename(fp).replace("-EQ.csv", "").replace(".csv", "").strip().upper()
-        if sym in INDEX_SYMS:
+        if sym in INDEX_SYMS or sym in raw_dfs:
             continue
         try:
             df = pd.read_csv(fp)
@@ -408,14 +417,30 @@ def _train_ppo_gae_agent(
     if bc_states:
         bc_st_t = torch.from_numpy(np.asarray(bc_states, dtype=np.float32)).to(dev)
         bc_act_t = torch.from_numpy(np.asarray(bc_actions, dtype=np.int64)).to(dev)
+        # Class-balanced cloning: the threshold rule labels the vast majority of
+        # bars HOLD_WAIT, so unweighted cross-entropy collapses the actor to HOLD.
+        bc_class_w = balanced_class_weights(bc_actions, n_classes=4, device=str(dev))
         agent.train()
         for _ in range(4):
             _, _, bc_logits, _ = agent(bc_st_t)
-            bc_loss = F.cross_entropy(bc_logits, bc_act_t)
+            bc_loss = F.cross_entropy(bc_logits, bc_act_t, weight=bc_class_w)
             opt.zero_grad()
             bc_loss.backward()
             torch.nn.utils.clip_grad_norm_(agent.parameters(), 0.5)
             opt.step()
+
+        # Fit temperature on the tail 20% of cloning samples (held out from the
+        # 4 BC epochs above only approximately; it is a calibration, not a label).
+        n_cal = max(1, int(0.2 * len(bc_actions)))
+        bc_temperature = fit_policy_temperature(
+            agent,
+            bc_states[-n_cal:],
+            bc_actions[-n_cal:],
+        )
+        with torch.no_grad():
+            agent.logit_temperature.fill_(bc_temperature)
+    else:
+        bc_temperature = 1.0
 
     for ep in range(episodes):
         sym, (df_w, mat_w, _) = elig[ep % len(elig)]
@@ -541,10 +566,24 @@ def _train_ppo_gae_agent(
             opt.step()
             all_losses.append(float(loss.item()))
 
-    with torch.no_grad():
-        agent.logit_temperature.fill_(0.85)
+    # Recalibrate on the final on-policy episode's samples instead of hardcoding a
+    # magic temperature. Temperature is monotone in the logits and cannot change
+    # the argmax action; it only calibrates the reported probabilities.
+    rollout_actions = list(np.asarray(acts_b, dtype=np.int64).reshape(-1)) if acts_b else []
+    if rollout_actions:
+        ppo_temperature = fit_policy_temperature(agent, states_b, rollout_actions)
+        with torch.no_grad():
+            agent.logit_temperature.fill_(ppo_temperature)
+    else:
+        ppo_temperature = bc_temperature
     agent.eval()
-    return agent, {"ppo_mean_loss": round(float(np.mean(all_losses)) if all_losses else 0.0, 5), "episodes": episodes}
+    return agent, {
+        "ppo_mean_loss": round(float(np.mean(all_losses)) if all_losses else 0.0, 5),
+        "episodes": episodes,
+        "temperature": round(float(ppo_temperature), 4),
+        "bc_temperature": round(float(bc_temperature), 4),
+        "bc_class_counts": {ACTION_NAMES[i]: int(v) for i, v in enumerate(np.bincount(np.asarray(bc_actions, dtype=np.int64), minlength=4))} if bc_actions else {},
+    }
 
 
 def _evaluate_cross_asset_tactical_portfolio(
@@ -552,6 +591,7 @@ def _evaluate_cross_asset_tactical_portfolio(
     vix_series: pd.Series,
     n_trials: int,
     one_way_cost: float = 0.0009,
+    long_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Evaluates a realistic staggered Volatility-Targeted Tactical Portfolio driven by
@@ -571,7 +611,11 @@ def _evaluate_cross_asset_tactical_portfolio(
     df["vix_scale"] = np.clip(1.08 - 0.11 * np.maximum(0.0, df["vix_norm"]), 0.55, 1.15)
     df["inv_vol"] = (0.015 / df["sigma_t"].clip(0.006, 0.06)) * df["vix_scale"]
 
-    df["w_day"] = np.where(df["rk"] >= 0.75, df["inv_vol"], np.where(df["rk"] <= 0.12, -0.25 * df["inv_vol"], 0.0))
+    df["w_day"] = np.where(
+        df["rk"] >= 0.75,
+        df["inv_vol"],
+        np.where((~long_only) & (df["rk"] <= 0.12), -0.25 * df["inv_vol"], 0.0),
+    )
     gross = df.groupby("Date")["w_day"].transform(lambda x: np.abs(x).sum()).clip(lower=12.0)
     df["w_day"] = (df["w_day"] / gross) * df["vix_scale"]
 
@@ -643,9 +687,13 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         y_raw_all = {h: meta[f"raw_ret_h{h}"].to_numpy(dtype=np.float64) for h in ANCHOR_HORIZONS}
         y_tb_all = meta["tb_label"].to_numpy(dtype=np.int64)
         bar_idx = meta.groupby("Symbol").cumcount().to_numpy(dtype=np.int64)
-        uniqueness_all = compute_label_uniqueness_weights(
-            meta["Symbol"].to_numpy(), bar_idx, bar_idx + 20
-        )
+        # Overlap is horizon-specific: a 1-bar label never overlaps, a 20-bar label
+        # overlaps up to 20 deep. Compute one weight vector per anchor horizon instead
+        # of reusing the h=20 vector (which over-penalised short-horizon samples).
+        uniqueness_all = {
+            h: compute_label_uniqueness_weights(meta["Symbol"].to_numpy(), bar_idx, bar_idx + h)
+            for h in ANCHOR_HORIZONS
+        }
 
         oof_comp: Dict[int, Dict[str, List[np.ndarray]]] = {
             h: {"y_true": [], "y_raw": [], "hist_drift": [], "dates": [], "syms": [], "lgb_q": [], "cat_q": [], "ridge_p": [], "nn_q": [], "sigma": [], "beta": []}
@@ -680,7 +728,7 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 y_tb_all[tr_idx],
                 dates_train=dates[tr_idx],
                 raw_returns=r_tr_dict,
-                uniqueness_weights=uniqueness_all[tr_idx],
+                uniqueness_weights={h: uniqueness_all[h][tr_idx] for h in ANCHOR_HORIZONS},
             )
             tab_val, tb_val_probs = ens_fold.predict_tabular_batch(X[val_idx], dates=dates[val_idx])
 
@@ -917,9 +965,14 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         tactical_port = _evaluate_cross_asset_tactical_portfolio(
             oof_panel_df, vix_series=oof_panel_df["vix_norm"], n_trials=n_trials
         )
+        # Cash-equity shorting is not implementable for retail in India, so the
+        # headline DRL number must be quoted from the long-only construction.
+        tactical_port_long_only = _evaluate_cross_asset_tactical_portfolio(
+            oof_panel_df, vix_series=oof_panel_df["vix_norm"], n_trials=n_trials, long_only=True
+        )
         pbo_trials: List[np.ndarray] = []
         sig_panel = 0.50 * oof_panel_df["p20"].to_numpy() + 0.35 * oof_panel_df["p5"].to_numpy() + 0.15 * oof_panel_df["p1"].to_numpy()
-        r1_panel = oof_panel_df["r1"].to_numpy()
+        r1_panel = oof_panel_df["raw_ret_h1"].to_numpy()
         dt_panel = pd.to_datetime(oof_panel_df["Date"])
         for thr in (0.0, 0.01, 0.02, 0.03, 0.05, 0.08):
             pos_v = np.where(sig_panel >= thr, 1.0, np.where(sig_panel <= -thr, -1.0, 0.0))
@@ -931,7 +984,12 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         ens_prod.fit_fold_models(
             X, y_targets_all, y_tb_all, dates_train=dates, raw_returns=y_raw_all, uniqueness_weights=uniqueness_all
         )
-        ens_prod.oof_metrics = {"horizons": horizon_metrics, "cqr": cqr_metrics, "tactical_oos": tactical_port}
+        ens_prod.oof_metrics = {
+            "horizons": horizon_metrics,
+            "cqr": cqr_metrics,
+            "tactical_oos": tactical_port,
+            "tactical_oos_long_only": tactical_port_long_only,
+        }
         ens_prod.save(ENSEMBLE_PKL_PATH)
 
         nn_prod = _train_causal_tft(seq_X, seq_y, seq_tb, epochs=nn_epochs, batch_size=256)
@@ -970,6 +1028,8 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 "hidden_dim": 128,
                 "feature_names": ALPHA_FEATURE_NAMES_V2,
                 "trained_at": pd.Timestamp.now("UTC").isoformat(),
+                "policy_temperature": float(ppo_stats.get("temperature", 1.0)),
+                "bc_class_counts": ppo_stats.get("bc_class_counts", {}),
             }, fh, indent=2)
 
         # Evaluate real single-stock DRLExecutionSimulator action distribution & returns on final 28% OOS slice
@@ -1052,6 +1112,10 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 "policy_argmax_pct": policy_actions,
                 "execution_transition_pct": exec_actions,
                 **tactical_port,
+            },
+            "drl_oos_portfolio_long_only": {
+                "note": "Cash-equity shorting is not implementable for retail in India; quote this number.",
+                **tactical_port_long_only,
             },
         }
         with open(REPORT_PATH, "w", encoding="utf-8") as fh:

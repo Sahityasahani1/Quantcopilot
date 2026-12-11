@@ -16,7 +16,7 @@ import logging
 import math
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -84,6 +84,78 @@ class DeepRLTradingAgent(nn.Module):
         value = self.value_head(h)
         mu = torch.tanh(self.cont_mu_head(h))
         return probs, value, logits, mu
+
+
+def balanced_class_weights(actions: Sequence[int], n_classes: int = 4, device: str = "cpu") -> torch.Tensor:
+    """Inverse-frequency class weights for behaviour cloning.
+
+    A raw cross-entropy loss on a HOLD_WAIT-dominated action set teaches the actor
+    to predict HOLD_WAIT almost everywhere (the 99.5% collapse). Inverse-frequency
+    weighting removes that prior so the warm-start actually separates BUY/SELL.
+    """
+    arr = np.asarray(list(actions), dtype=np.int64).reshape(-1)
+    counts = np.bincount(arr[arr >= 0], minlength=n_classes).astype(np.float64)
+    weights = np.zeros(n_classes, dtype=np.float64)
+    present = counts > 0
+    if present.any():
+        weights[present] = counts[present].sum() / (present.sum() * counts[present])
+    else:
+        weights[:] = 1.0
+    weights[~present] = 0.0
+    return torch.tensor(weights, dtype=torch.float32, device=device)
+
+
+def fit_policy_temperature(
+    agent: "DeepRLTradingAgent",
+    states: Union[np.ndarray, Sequence[np.ndarray], torch.Tensor],
+    actions: Sequence[int],
+    min_temp: float = 0.5,
+    max_temp: float = 5.0,
+    n_grid: int = 33,
+) -> float:
+    """Fits a scalar temperature by minimising action NLL on held-out samples.
+
+    Temperature is a monotone transform of the logits, so it *cannot* change the
+    argmax action — it only calibrates probabilities/entropy. The hardcoded
+    ``logit_temperature = 0.85`` was therefore never capable of fixing the
+    HOLD_WAIT collapse; class-balanced cloning is. This function replaces that
+    magic number with a fitted value so the reported probabilities are honest.
+    """
+    acts = np.asarray(list(actions), dtype=np.int64).reshape(-1)
+    if acts.size == 0 or min_temp <= 0 or max_temp < min_temp:
+        return 1.0
+
+    if isinstance(states, torch.Tensor):
+        x = states.detach().float()
+    else:
+        x = torch.as_tensor(np.asarray(states, dtype=np.float32))
+    if x.ndim != 2 or x.shape[0] != acts.size:
+        return 1.0
+
+    device = next(agent.parameters()).device
+    x = x.to(device)
+    act_t = torch.as_tensor(acts, dtype=torch.int64, device=device)
+
+    was_training = agent.training
+    agent.eval()
+    try:
+        with torch.no_grad():
+            raw_logits = agent.policy_head(agent.trunk(x))
+            grid = torch.logspace(
+                math.log10(min_temp), math.log10(max_temp), int(n_grid),
+                dtype=torch.float32, device=device,
+            )
+            best_temp, best_nll = 1.0, float("inf")
+            for temp in grid:
+                log_probs = F.log_softmax(raw_logits / temp, dim=-1)
+                nll = float(-log_probs.gather(1, act_t.view(-1, 1)).mean().item())
+                if math.isfinite(nll) and nll < best_nll:
+                    best_nll, best_temp = nll, float(temp.item())
+    finally:
+        if was_training:
+            agent.train()
+
+    return round(best_temp, 4)
 
 
 def compute_gae(
