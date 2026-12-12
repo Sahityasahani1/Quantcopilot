@@ -391,3 +391,152 @@ def compute_pbo(
         "mean_oos_rank_pct": float(np.mean(oos_rank_pct)),
         "median_lambda": float(np.median(lam)),
     }
+
+
+# ---------------------------------------------------------------------------
+# Tradeable-outcome promotion gate (Week 0 reality check -> model promotion)
+# ---------------------------------------------------------------------------
+
+PROMOTION_THRESHOLDS: Dict[str, float] = {
+    # Signal must rank *tradeable* forward returns, not only the vol-normalised target.
+    "min_raw_ic": 0.02,
+    "min_resid_ic": 0.03,
+    # Long-only book must beat the equal-weight universe after Indian cash costs.
+    "min_long_only_alpha_ann_pct": 1.0,
+    "min_long_only_alpha_t": 2.0,
+    # Long/short leg must survive costs; beta-neutral is the sector-neutral proxy
+    # because this repo has no sector map yet.
+    "min_ls_net_spread_ann_pct": 2.0,
+    "min_ls_net_t": 2.0,
+    # Neither the strategy grid nor the model-selection trials may be overfit.
+    "max_strategy_pbo": 0.50,
+    "max_model_pbo": 0.50,
+}
+
+
+def evaluate_tradeable_promotion(
+    report: Dict,
+    xs_report: Optional[Dict] = None,
+    horizon: str = "20",
+    thresholds: Optional[Dict[str, float]] = None,
+) -> Dict:
+    """Evaluate whether a model has a *tradeable, cost-surviving* edge.
+
+    This replaces the old hard-coded "h20 DirAcc >= 56%" promotion gate. Absolute
+    directional accuracy over a rising universe is dominated by the unconditional
+    up-rate, so it is retained only as a diagnostic. Promotion now requires:
+
+      1. Raw-return rank IC (and beta-residual IC) on the OOF predictions.
+      2. Positive long-only alpha vs an equal-weight benchmark after cash costs.
+      3. Positive long/short net spread after costs (beta-neutral proxy).
+      4. Low CSCV PBO for both the strategy grid and the model-selection trials.
+
+    Sector-neutral PBO is not computable until a sector map is added; the
+    beta-neutral long/short book is used as the disclosed proxy.
+
+    Returns a dict with ``checks`` (name/ok/detail), ``failed``, and ``passed``.
+    """
+    th = {**PROMOTION_THRESHOLDS, **(thresholds or {})}
+
+    def _block(container: Dict, horizon_key: str) -> Dict:
+        if not isinstance(container, dict):
+            return {}
+        for key in (str(horizon_key), f"h{horizon_key}"):
+            if key in container:
+                return container.get(key) or {}
+        return {}
+
+    horizons = (report or {}).get("horizons", {})
+    h = _block(horizons, horizon)
+    da = float(h.get("directional_accuracy", 0.0))
+    base = float(h.get("base_rate_up", 0.5))
+
+    xs_h: Dict = {}
+    strategy_pbo = float("nan")
+    xs_note = "xs_backtest_report.json missing"
+    if isinstance(xs_report, dict):
+        xs_h = _block(xs_report.get("horizons", {}) or {}, horizon)
+        pbo_block = _block(xs_report.get("pbo", {}) or {}, horizon)
+        strategy_pbo = float(pbo_block.get("pbo", float("nan")))
+        xs_note = xs_report.get("neutralisation", "")
+
+    diag = xs_h.get("signal_diagnostics", {}) or {}
+    raw_ic = float(diag.get("mean_ic_raw_return", float("nan")))
+    resid_ic = float(diag.get("mean_ic_beta_residual", float("nan")))
+    long_only = xs_h.get("long_only", {}) or {}
+    alpha_beta = long_only.get("alpha_beta", {}) or {}
+    alpha_ann = float(alpha_beta.get("alpha_ann_pct", float("nan")))
+    alpha_t = float(alpha_beta.get("alpha_tstat", float("nan")))
+    ls = (xs_h.get("long_short_beta_neutral", {}) or {}).get("metrics", {}) or {}
+    ls_cagr = float(ls.get("cagr_pct", float("nan")))
+    ls_t = float(ls.get("t_stat", float("nan")))
+    model_pbo = float(((report or {}).get("pbo", {}) or {}).get("pbo", float("nan")))
+
+    def _finite_ge(value: float, floor: float) -> bool:
+        return bool(np.isfinite(value) and value >= floor)
+
+    def _finite_le(value: float, cap: float) -> bool:
+        return bool(np.isfinite(value) and value <= cap)
+
+    checks = [
+        {
+            "name": f"Raw-return Rank IC h={horizon} >= {th['min_raw_ic']}",
+            "ok": _finite_ge(raw_ic, th["min_raw_ic"]),
+            "detail": "missing" if not np.isfinite(raw_ic) else f"{raw_ic:.4f}",
+        },
+        {
+            "name": f"Beta-residual Rank IC h={horizon} >= {th['min_resid_ic']}",
+            "ok": _finite_ge(resid_ic, th["min_resid_ic"]),
+            "detail": "missing" if not np.isfinite(resid_ic) else f"{resid_ic:.4f}",
+        },
+        {
+            "name": f"Long-only alpha vs EW >= {th['min_long_only_alpha_ann_pct']}%/yr",
+            "ok": _finite_ge(alpha_ann, th["min_long_only_alpha_ann_pct"]),
+            "detail": "missing" if not np.isfinite(alpha_ann) else f"{alpha_ann:+.2f}%/yr",
+        },
+        {
+            "name": f"Long-only alpha t-stat >= {th['min_long_only_alpha_t']}",
+            "ok": _finite_ge(alpha_t, th["min_long_only_alpha_t"]),
+            "detail": "missing" if not np.isfinite(alpha_t) else f"{alpha_t:+.2f}",
+        },
+        {
+            "name": f"Beta-neutral L/S net spread >= {th['min_ls_net_spread_ann_pct']}%/yr",
+            "ok": _finite_ge(ls_cagr, th["min_ls_net_spread_ann_pct"]),
+            "detail": "missing" if not np.isfinite(ls_cagr) else f"{ls_cagr:+.2f}%/yr",
+        },
+        {
+            "name": f"Beta-neutral L/S net t-stat >= {th['min_ls_net_t']}",
+            "ok": _finite_ge(ls_t, th["min_ls_net_t"]),
+            "detail": "missing" if not np.isfinite(ls_t) else f"{ls_t:+.2f}",
+        },
+        {
+            "name": f"Strategy-grid PBO <= {th['max_strategy_pbo']}",
+            "ok": _finite_le(strategy_pbo, th["max_strategy_pbo"]),
+            "detail": "missing" if not np.isfinite(strategy_pbo) else f"{strategy_pbo:.3f}",
+        },
+        {
+            "name": f"Model-selection PBO <= {th['max_model_pbo']}",
+            "ok": _finite_le(model_pbo, th["max_model_pbo"]),
+            "detail": "missing" if not np.isfinite(model_pbo) else f"{model_pbo:.3f}",
+        },
+    ]
+
+    failed = [c["name"] for c in checks if not c["ok"]]
+    return {
+        "horizon": str(horizon),
+        "checks": checks,
+        "failed": failed,
+        "passed": not failed,
+        "diagnostics": {
+            "directional_accuracy": round(da, 4),
+            "base_rate_up": round(base, 4),
+            "excess_vs_base_pp": round((da - base) * 100.0, 2),
+            "normalised_target_ic": round(float(h.get("daily_mean_ic", 0.0)), 4),
+            "neutralisation_note": xs_note,
+            "sector_neutral_note": (
+                "No sector map in repo; beta-neutral long/short used as the "
+                "disclosed sector-neutral proxy."
+            ),
+        },
+        "thresholds": th,
+    }
