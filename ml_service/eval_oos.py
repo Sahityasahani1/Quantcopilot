@@ -96,6 +96,14 @@ def evaluate_exit_gate(report_path: str = REPORT_PATH, xs_report_path: str = XS_
           f"{h5.get('monthly_icir',0):.3f} / {h20.get('monthly_icir',0):.3f}")
     print(f"  neutralisation          : {diag['neutralisation_note']}")
     print(f"  sector neutrality       : {diag['sector_neutral_note']}")
+    print(f"  L/S metric              : {diag['ls_metric_note']}")
+    print(f"  PBO metric              : {diag['pbo_metric_note']}")
+
+    snap = promotion.get("snapshot", {})
+    print("\n=== REPORT SNAPSHOT (check for staleness) ===")
+    print(f"  xs generated_at         : {snap.get('xs_generated_at')}")
+    print(f"  xs cache                : {snap.get('xs_cache')}")
+    print(f"  slippage bps/side       : {snap.get('slippage_bps_per_side')}")
 
     print(f"\nRESULT: {'PROMOTE' if failed == 0 else f'BLOCKED ({failed} failed gates)'}")
     return 0 if failed == 0 else 2

@@ -172,8 +172,42 @@ def test_tradeable_gate_blocks_no_edge():
     joined = " ".join(result["failed"])
     assert "Raw-return Rank IC" in joined
     assert "Long-only alpha vs EW" in joined
-    assert "L/S net spread" in joined
+    assert "L/S net alpha" in joined
     assert "PBO" in joined
+
+
+def test_ls_gate_prefers_hedged_alpha_over_cagr():
+    """L/S must be judged on beta-hedged alpha, not raw CAGR or mean t-stat."""
+    report, xs = _edge_reports()
+    # Negative CAGR with a weak ordinary t-stat, but a positive hedged alpha.
+    xs["horizons"]["20"]["long_short_beta_neutral"] = {
+        "metrics": {"cagr_pct": -1.0, "t_stat": 0.2},
+        "alpha_beta": {"alpha_ann_pct": 3.0, "alpha_tstat": 2.4},
+    }
+    result = evaluate_tradeable_promotion(report, xs, horizon="20")
+    ls_checks = [c for c in result["checks"] if "L/S net alpha" in c["name"]]
+    assert len(ls_checks) == 2
+    assert all(c["ok"] for c in ls_checks), ls_checks
+    assert "+3.00%/yr" in ls_checks[0]["detail"]
+
+
+def test_model_pbo_is_labelled_threshold_rule_sensitivity():
+    report, xs = _edge_reports()
+    result = evaluate_tradeable_promotion(report, xs, horizon="20")
+    names = [c["name"] for c in result["checks"]]
+    assert any("Threshold-rule sensitivity PBO" in n for n in names)
+    assert not any("Model-selection PBO" in n for n in names)
+    assert "threshold-rule sensitivity" in result["diagnostics"]["pbo_metric_note"]
+
+
+def test_snapshot_exposes_cache_and_timestamp():
+    report, xs = _edge_reports()
+    xs["generated_at"] = "2026-12-10T08:17:06Z"
+    xs["cache"] = "ml_service/checkpoints/oof_cache.npz"
+    result = evaluate_tradeable_promotion(report, xs, horizon="20")
+    snap = result["snapshot"]
+    assert snap["xs_generated_at"] == "2026-12-10T08:17:06Z"
+    assert snap["xs_cache"].endswith("oof_cache.npz")
 
 
 def test_tradeable_gate_fails_closed_without_xs_report():

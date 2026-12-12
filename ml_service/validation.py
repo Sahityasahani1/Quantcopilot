@@ -405,10 +405,12 @@ PROMOTION_THRESHOLDS: Dict[str, float] = {
     "min_long_only_alpha_ann_pct": 1.0,
     "min_long_only_alpha_t": 2.0,
     # Long/short leg must survive costs; beta-neutral is the sector-neutral proxy
-    # because this repo has no sector map yet.
+    # because this repo has no sector map yet. The gate uses the L/S book's
+    # alpha vs zero (beta-hedged) rather than CAGR, and its alpha t-stat rather
+    # than the ordinary mean-return t-stat.
     "min_ls_net_spread_ann_pct": 2.0,
     "min_ls_net_t": 2.0,
-    # Neither the strategy grid nor the model-selection trials may be overfit.
+    # Neither the strategy grid nor the threshold-rule trials may be overfit.
     "max_strategy_pbo": 0.50,
     "max_model_pbo": 0.50,
 }
@@ -428,11 +430,17 @@ def evaluate_tradeable_promotion(
 
       1. Raw-return rank IC (and beta-residual IC) on the OOF predictions.
       2. Positive long-only alpha vs an equal-weight benchmark after cash costs.
-      3. Positive long/short net spread after costs (beta-neutral proxy).
-      4. Low CSCV PBO for both the strategy grid and the model-selection trials.
+      3. Positive long/short alpha vs zero after costs (beta-neutral proxy).
+      4. Low CSCV PBO for the strategy grid and for the threshold-rule sweep.
 
     Sector-neutral PBO is not computable until a sector map is added; the
     beta-neutral long/short book is used as the disclosed proxy.
+
+    ``model_pbo`` comes from ``tune_and_train``'s six-threshold signal sweep on
+    daily returns. It is a *threshold-rule sensitivity* PBO, not a PBO across
+    model fits; it is deliberately labelled as such and kept as a conservative
+    blocker. The report's ``snapshot`` diagnostics expose the cache path and
+    generation time so a stale backtest report can be spotted at a glance.
 
     Returns a dict with ``checks`` (name/ok/detail), ``failed``, and ``passed``.
     """
@@ -467,9 +475,18 @@ def evaluate_tradeable_promotion(
     alpha_beta = long_only.get("alpha_beta", {}) or {}
     alpha_ann = float(alpha_beta.get("alpha_ann_pct", float("nan")))
     alpha_t = float(alpha_beta.get("alpha_tstat", float("nan")))
-    ls = (xs_h.get("long_short_beta_neutral", {}) or {}).get("metrics", {}) or {}
-    ls_cagr = float(ls.get("cagr_pct", float("nan")))
-    ls_t = float(ls.get("t_stat", float("nan")))
+    ls_block = xs_h.get("long_short_beta_neutral", {}) or {}
+    ls = ls_block.get("metrics", {}) or {}
+    ls_alpha_beta = ls_block.get("alpha_beta", {}) or {}
+    # Prefer the beta-hedged alpha vs zero; fall back to net CAGR for old reports.
+    if "alpha_ann_pct" in ls_alpha_beta:
+        ls_spread = float(ls_alpha_beta.get("alpha_ann_pct", float("nan")))
+    else:
+        ls_spread = float(ls.get("cagr_pct", float("nan")))
+    if "alpha_tstat" in ls_alpha_beta:
+        ls_t = float(ls_alpha_beta.get("alpha_tstat", float("nan")))
+    else:
+        ls_t = float(ls.get("t_stat", float("nan")))
     model_pbo = float(((report or {}).get("pbo", {}) or {}).get("pbo", float("nan")))
 
     def _finite_ge(value: float, floor: float) -> bool:
@@ -500,12 +517,12 @@ def evaluate_tradeable_promotion(
             "detail": "missing" if not np.isfinite(alpha_t) else f"{alpha_t:+.2f}",
         },
         {
-            "name": f"Beta-neutral L/S net spread >= {th['min_ls_net_spread_ann_pct']}%/yr",
-            "ok": _finite_ge(ls_cagr, th["min_ls_net_spread_ann_pct"]),
-            "detail": "missing" if not np.isfinite(ls_cagr) else f"{ls_cagr:+.2f}%/yr",
+            "name": f"Beta-neutral L/S net alpha >= {th['min_ls_net_spread_ann_pct']}%/yr",
+            "ok": _finite_ge(ls_spread, th["min_ls_net_spread_ann_pct"]),
+            "detail": "missing" if not np.isfinite(ls_spread) else f"{ls_spread:+.2f}%/yr",
         },
         {
-            "name": f"Beta-neutral L/S net t-stat >= {th['min_ls_net_t']}",
+            "name": f"Beta-neutral L/S net alpha t >= {th['min_ls_net_t']}",
             "ok": _finite_ge(ls_t, th["min_ls_net_t"]),
             "detail": "missing" if not np.isfinite(ls_t) else f"{ls_t:+.2f}",
         },
@@ -515,7 +532,7 @@ def evaluate_tradeable_promotion(
             "detail": "missing" if not np.isfinite(strategy_pbo) else f"{strategy_pbo:.3f}",
         },
         {
-            "name": f"Model-selection PBO <= {th['max_model_pbo']}",
+            "name": f"Threshold-rule sensitivity PBO <= {th['max_model_pbo']}",
             "ok": _finite_le(model_pbo, th["max_model_pbo"]),
             "detail": "missing" if not np.isfinite(model_pbo) else f"{model_pbo:.3f}",
         },
@@ -537,6 +554,19 @@ def evaluate_tradeable_promotion(
                 "No sector map in repo; beta-neutral long/short used as the "
                 "disclosed sector-neutral proxy."
             ),
+            "ls_metric_note": (
+                "L/S gate uses beta-hedged alpha vs zero and its alpha t-stat, "
+                "not CAGR or the ordinary mean-return t-stat."
+            ),
+            "pbo_metric_note": (
+                "model_pbo is a six-threshold signal-rule sweep on daily "
+                "returns, i.e. threshold-rule sensitivity, not model-fit PBO."
+            ),
+        },
+        "snapshot": {
+            "xs_generated_at": (xs_report or {}).get("generated_at"),
+            "xs_cache": (xs_report or {}).get("cache"),
+            "slippage_bps_per_side": (xs_report or {}).get("slippage_bps_per_side"),
         },
         "thresholds": th,
     }
