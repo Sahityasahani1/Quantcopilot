@@ -324,7 +324,7 @@ class DeepForecasterEngine:
         volumes: Optional[List[float]] = None,
         df: Optional[pd.DataFrame] = None,
         target_return_pct: Optional[float] = None,
-        timeframe_secs: int = 300,
+        timeframe_secs: Optional[int] = 300,
         market_df: Optional[pd.DataFrame] = None,
         macro_df: Optional[pd.DataFrame] = None,
     ) -> Dict[str, Any]:
@@ -409,6 +409,9 @@ class DeepForecasterEngine:
 
         # Apply Conformalized Quantile Regression (CQR) calibration + convert to INR prices
         now_dt = datetime.now()
+        if timeframe_secs is None or not np.isfinite(float(timeframe_secs)) or float(timeframe_secs) <= 0:
+            timeframe_secs = 300
+        timeframe_secs = int(timeframe_secs)
         step_delta = timedelta(days=1) if timeframe_secs >= 86400 else timedelta(seconds=max(60, int(timeframe_secs)))
         scale_tf = math.sqrt(max(1.0, float(timeframe_secs)) / 86400.0) if timeframe_secs < 86400 else 1.0
 

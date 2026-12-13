@@ -722,7 +722,15 @@ async def get_ai_scan_data(symbol: str):
     # Live Phase 1 Ensemble + TFT-Lite + CQR Forecast
     if forecaster_engine is None:
         raise HTTPException(status_code=503, detail="Forecaster engine unavailable.")
-    fc = await asyncio.to_thread(forecaster_engine.forecast, lookup_sym, df_hist["Close"].tolist(), None, None, df_hist, None, 86400)
+    # Keyword args: the previous positional call shifted the DataFrame into
+    # target_return_pct and left timeframe_secs=None, raising TypeError.
+    fc = await asyncio.to_thread(
+        forecaster_engine.forecast,
+        lookup_sym,
+        df_hist["Close"].tolist(),
+        df=df_hist,
+        timeframe_secs=86400,
+    )
     fc_traj = fc.get("trajectory", [])
     forecast_points: List[FuturePriceForecastPointSchema] = [
         FuturePriceForecastPointSchema(
