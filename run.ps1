@@ -4,6 +4,12 @@ Write-Host "=========================================" -ForegroundColor Cyan
 Write-Host "   Starting QuantCopilot AI Services     " -ForegroundColor Cyan
 Write-Host "=========================================" -ForegroundColor Cyan
 
+# 0. Ensure local infrastructure (PostgreSQL 5433 + Redis 6379) is running
+$infra = Join-Path $PSScriptRoot "run_infra.ps1"
+if (Test-Path $infra) {
+    & $infra
+}
+
 # 1. Activate Virtual Environment
 if (Test-Path ".\.venv\Scripts\Activate.ps1") {
     Write-Host "[+] Activating virtual environment (.venv)..." -ForegroundColor Green
