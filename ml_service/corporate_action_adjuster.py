@@ -20,6 +20,16 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+# Honour the repo-root .env: local dev Postgres runs on 127.0.0.1:5433 (see run_infra.ps1).
+try:
+    from pathlib import Path as _Path
+
+    from dotenv import load_dotenv as _load_dotenv
+
+    _load_dotenv(_Path(__file__).resolve().parent.parent / ".env", override=False)
+except Exception:  # pragma: no cover - dotenv is optional for these scripts
+    pass
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 DATA_CACHE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "data_cache"))
