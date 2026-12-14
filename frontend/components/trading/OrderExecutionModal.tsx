@@ -153,7 +153,7 @@ export const OrderExecutionModal: React.FC<OrderExecutionModalProps> = ({
                 {result.filled_qty} qty {result.side} {result.symbol} @ ₹{price.toFixed(2)}
               </p>
               <p className="text-[10px] text-[#68716C] font-mono">
-                OMS {result.id.slice(0, 8)} · Broker {result.broker_order_id ?? "—"}
+                Order {result.id.slice(0, 8)} · Broker {result.broker_order_id ?? "—"}
               </p>
               <button
                 onClick={onClose}

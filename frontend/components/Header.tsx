@@ -230,7 +230,7 @@ export const Header: React.FC = () => {
           {/* Real-time Systemic GNN Contagion Risk Score Meter */}
           <div 
             className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-[3px] px-2.5 py-1 text-xs"
-            title={`PyTorch GNN Contagion Risk Index computed daily from asset returns (Last updated: ${gnnRisk.daily_date || 'Daily EOD'})`}
+            title={`Overall market risk scored daily from how stocks move together (Last updated: ${gnnRisk.daily_date || 'Daily EOD'})`}
           >
             {gnnRisk.overall_system_risk < 0.35 ? (
               <ShieldCheck className="h-3.5 w-3.5 text-[#159570] shrink-0" />
@@ -238,7 +238,7 @@ export const Header: React.FC = () => {
               <ShieldAlert className="h-3.5 w-3.5 text-[#C45D62] shrink-0" />
             )}
             <div className="flex items-center space-x-1.5">
-              <span className="text-[10px] font-mono text-[#68716C] uppercase font-medium">GNN RISK</span>
+              <span className="text-[10px] font-mono text-[#68716C] uppercase font-medium">MARKET RISK</span>
               <span className="font-mono text-xs font-semibold text-[#C8A96B] tabular-nums">
                 {Number(gnnRisk.overall_system_risk || 0).toFixed(2)}
               </span>
@@ -249,7 +249,7 @@ export const Header: React.FC = () => {
                   ? "bg-[#B89655]/15 text-[#B89655] border border-[#B89655]/30" 
                   : "bg-[#C45D62]/15 text-[#C45D62] border border-[#C45D62]/30"
               }`}>
-                {gnnRisk.contagion_status || (gnnRisk.overall_system_risk < 0.35 ? "LOW REGIME" : "ELEVATED")}
+                {gnnRisk.contagion_status || (gnnRisk.overall_system_risk < 0.35 ? "LOW" : "ELEVATED")}
               </span>
             </div>
           </div>
@@ -267,7 +267,7 @@ export const Header: React.FC = () => {
             />
             <span className="text-[#A7ADA8] hidden sm:inline transition-colors duration-200">
               {isSimulatedFeed
-                ? "NON-PROD / CACHED"
+                ? "CACHED PRICES"
                 : connectionStatus === "CONNECTED"
                 ? "LIVE FEED"
                 : connectionStatus}
@@ -278,7 +278,7 @@ export const Header: React.FC = () => {
           <button
             onClick={() => setIsPaletteOpen(true)}
             className="flex items-center space-x-1.5 bg-[#111614] hover:bg-[#1B2420] border border-white/[0.065] hover:border-white/[0.12] px-2 py-1 rounded-[3px] text-xs text-[#A7ADA8] hover:text-[#F2F0E8] transition-all"
-            title="Open Command Palette (Cmd+K / Ctrl+K)"
+            title="Search anything (Ctrl+K)"
           >
             <Search className="h-3 w-3 text-[#68716C]" />
             <kbd className="px-1 py-0.2 text-[9px] font-mono text-[#A7ADA8] bg-[#161C19] border border-white/[0.065] rounded-[2px]">
@@ -291,7 +291,7 @@ export const Header: React.FC = () => {
             <button
               onClick={() => setIsCustomerLoginModalOpen(true)}
               className="flex items-center space-x-2 bg-[#111614] hover:bg-[#1B2420] border border-white/[0.08] hover:border-[#159570]/50 rounded-[3px] px-2.5 py-1 text-xs transition-all"
-              title="Customer Account & Portfolio Database"
+              title="Your account and portfolio"
             >
               <div className="h-5 w-5 rounded-full bg-[#159570]/20 border border-[#159570]/40 flex items-center justify-center text-[10px] font-bold text-[#159570]">
                 {currentCustomer ? currentCustomer.name.charAt(0) : <User className="h-3 w-3" />}
@@ -307,7 +307,7 @@ export const Header: React.FC = () => {
                 </div>
                 <span className="text-[9px] font-mono text-[#68716C] flex items-center gap-1">
                   <span className="h-1 w-1 rounded-full bg-[#159570]" />
-                  <span>YF MTM</span>
+                  <span>Live P&amp;L</span>
                 </span>
               </div>
             </button>

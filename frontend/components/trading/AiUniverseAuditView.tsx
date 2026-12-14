@@ -58,7 +58,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
         if (updated) setSelectedItem(updated);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load AI universe audit";
+      const msg = err instanceof Error ? err.message : "Failed to load screener";
       setError(msg);
     } finally {
       setIsLoading(false);
@@ -120,19 +120,19 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
               <span className="text-[10px] font-mono text-[#159570] font-medium tracking-wider uppercase">
-                MULTI-ASSET PREDICTIVE INTELLIGENCE
+                AI SCREENER
               </span>
               <span className="px-2 py-0.5 rounded-sm text-[10px] font-mono bg-[#161C19] text-[#A7ADA8] border border-white/[0.065] uppercase">
                 MULTI-ASSET
               </span>
             </div>
             <h2 className="text-xl md:text-2xl font-semibold font-sans tracking-tight text-[#F2F0E8] uppercase">
-              AI UNIVERSE AUDIT &amp; PREDICTIVE FORECASTING ENGINE
+              STOCK SCREENER &amp; PRICE OUTLOOK
             </h2>
             <p className="text-xs text-[#A7ADA8] font-sans max-w-3xl leading-relaxed">
-              Continuous multi-factor audit across Indian equities and benchmark index funds. 
-              Synthesizes historical price microstructure, 52-week volatility envelopes, and live 
-              SEBI / Indian Government regulatory policy tailwinds into 14-day forward predictive trajectories.
+              Screens Indian stocks and index funds, then projects a 14-day price outlook using 
+              price trend, 52-week volatility and live 
+              SEBI and Government policy changes.
             </p>
           </div>
 
@@ -144,7 +144,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
               className="flex items-center space-x-2 bg-[#161C19] hover:bg-[#1B2420] text-[#F2F0E8] border border-white/[0.065] font-sans font-medium px-3.5 py-2 rounded-sm text-xs transition-colors disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin text-[#159570]" : "text-[#68716C]"}`} />
-              <span>{isLoading ? "Running Audit..." : "Refresh Universe Audit"}</span>
+              <span>{isLoading ? "Refreshing..." : "Refresh screener"}</span>
             </button>
           </div>
         </div>
@@ -153,7 +153,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
         {auditData && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mt-6 pt-5 border-t border-white/[0.065]">
             <div className="bg-[#161C19] border border-white/[0.065] rounded-sm p-3">
-              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Assets Audited</span>
+              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Assets screened</span>
               <div className="flex items-baseline space-x-2">
                 <span className="text-xl font-semibold font-mono text-[#F2F0E8] tabular-nums">{auditData.total_assets}</span>
                 <span className="text-xs text-[#A7ADA8] font-mono">
@@ -163,7 +163,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
             </div>
 
             <div className="bg-[#161C19] border border-white/[0.065] rounded-sm p-3">
-              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Dominant Stance</span>
+              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Overall view</span>
               <div className="flex items-baseline space-x-2">
                 <span className="text-xl font-semibold font-mono text-[#42A77A] tabular-nums">{auditData.bullish_count} Bullish</span>
                 <span className="text-xs text-[#A7ADA8] font-mono">
@@ -173,7 +173,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
             </div>
 
             <div className="bg-[#161C19] border border-white/[0.065] rounded-sm p-3">
-              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Top Policy Tailwind</span>
+              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Top policy support</span>
               <div className="text-xs font-medium text-[#C8A96B] truncate" title={auditData.top_policy_tailwind}>
                 Green Energy &amp; EV PLI
               </div>
@@ -181,10 +181,10 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
             </div>
 
             <div className="bg-[#161C19] border border-white/[0.065] rounded-sm p-3">
-              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Forecast Horizon</span>
+              <span className="text-[10px] text-[#68716C] uppercase font-medium block mb-1">Outlook horizon</span>
               <div className="flex items-baseline space-x-1.5">
                 <span className="text-xl font-semibold font-mono text-[#F2F0E8] tabular-nums">14 Days</span>
-                <span className="text-xs text-[#68716C] font-sans">Multi-Quantile</span>
+                <span className="text-xs text-[#68716C] font-sans">with a likely range</span>
               </div>
             </div>
           </div>
@@ -269,7 +269,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
               className="bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 text-xs text-[#F2F0E8] focus:outline-none focus:border-white/[0.15] font-sans"
             >
               <option value="EXPECTED_RETURN">Expected Return %</option>
-              <option value="POLICY_RISK">Policy Risk Score</option>
+              <option value="POLICY_RISK">Rules risk score</option>
               <option value="RSI">RSI (14)</option>
               <option value="MARKET_CAP">Market Cap / AUM</option>
               <option value="DAY_CHANGE">Day Change %</option>
@@ -307,10 +307,10 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
         <div className="py-24 flex flex-col items-center justify-center space-y-3">
           <Cpu className="h-8 w-8 text-[#159570] animate-spin" />
           <div className="text-sm font-medium text-[#F2F0E8]">
-            Running Algorithmic Audit &amp; Policy Alignment across Universe...
+            Screening stocks and checking policy alignment...
           </div>
           <p className="text-xs text-[#A7ADA8]">
-            Ingesting historical price action, RSI metrics, and SEBI regulatory circulars
+            Reading price history, RSI and SEBI circulars
           </p>
         </div>
       )}
@@ -318,7 +318,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
       {error && !auditData && (
         <div className="p-4 bg-[#C45D62]/10 border border-[#C45D62]/25 rounded-sm text-xs text-[#C45D62] flex items-center space-x-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-[#C45D62]" />
-          <span>Error loading AI Universe Audit: {error}</span>
+          <span>Error loading screener: {error}</span>
         </div>
       )}
 
@@ -460,7 +460,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
                           <div className="flex items-center space-x-1.5">
                             <Sparkles className="h-3.5 w-3.5 text-[#159570]" />
                             <span className="text-[10px] text-[#A7ADA8] font-medium uppercase tracking-wider font-sans">
-                              14-Day AI Forecast
+                              14-day AI outlook
                             </span>
                           </div>
                           <div className="flex items-baseline space-x-1 text-xs font-mono">
@@ -476,13 +476,13 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
 
                         {/* Bullish vs Bearish Band */}
                         <div className="flex items-center justify-between text-xs font-mono text-[#68716C] bg-[#111614] px-2.5 py-1 rounded-sm border border-white/[0.04] tabular-nums">
-                          <span>+2σ Bull: <strong className="text-[#42A77A] font-medium">₹{item.future_prediction.bullish_target_2sigma}</strong></span>
-                          <span>-2σ Floor: <strong className="text-[#C45D62] font-medium">₹{item.future_prediction.bearish_floor_2sigma}</strong></span>
+                          <span>High case: <strong className="text-[#42A77A] font-medium">₹{item.future_prediction.bullish_target_2sigma}</strong></span>
+                          <span>Low case: <strong className="text-[#C45D62] font-medium">₹{item.future_prediction.bearish_floor_2sigma}</strong></span>
                         </div>
 
                         {/* Alpha Driver Tag */}
                         <div className="text-[11px] text-[#68716C] truncate font-sans">
-                          <span className="text-[#68716C] font-medium">Alpha Driver: </span>
+                          <span className="text-[#68716C] font-medium">Main driver: </span>
                           <span className="text-[#A7ADA8]">{item.future_prediction.alpha_driver}</span>
                         </div>
                       </div>
@@ -533,7 +533,7 @@ export const AiUniverseAuditView: React.FC<AiUniverseAuditViewProps> = ({ onOpen
                         className="flex-1 py-1.5 rounded-sm bg-[#161C19] hover:bg-[#1B2420] border border-white/[0.065] text-[#A7ADA8] hover:text-[#F2F0E8] font-medium text-xs flex items-center justify-center space-x-1 transition-colors"
                       >
                         <BarChart3 className="h-3.5 w-3.5 text-[#68716C]" />
-                        <span>Deep Audit Sheet</span>
+                        <span>Full details</span>
                       </button>
 
                       {onOpenOrderModal && (

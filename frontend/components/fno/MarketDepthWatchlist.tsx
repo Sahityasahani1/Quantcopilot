@@ -19,7 +19,7 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
   gnnSignal
 }) => {
   const { indianTickers } = usePortfolioStore();
-  const [activeSideTab, setActiveSideTab] = useState<"WATCHLIST" | "DEPTH" | "GNN">("WATCHLIST");
+  const [activeSideTab, setActiveSideTab] = useState<"WATCHLIST" | "DEPTH" | "RISK">("WATCHLIST");
   const [searchQuery, setSearchQuery] = useState("");
 
   const watchlistUniverse = [
@@ -51,7 +51,7 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
   return (
     <aside className="w-72 bg-[#0C100F] flex flex-col text-xs font-mono select-none shrink-0 border-l border-white/[0.065]">
       <div className="flex border-b border-white/[0.065] shrink-0">
-        {(["WATCHLIST", "DEPTH", "GNN"] as const).map((tab) => (
+        {(["WATCHLIST", "DEPTH", "RISK"] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveSideTab(tab)}
@@ -111,7 +111,7 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
       {activeSideTab === "DEPTH" && (
         <div className="p-3 space-y-3 flex-1 overflow-y-auto">
           <div className="text-[10px] text-[#A7ADA8] font-semibold uppercase">
-            5-LEVEL L2 DEPTH ({selectedSymbol})
+            5-LEVEL ORDER DEPTH ({selectedSymbol})
           </div>
           <div className="grid grid-cols-2 gap-2 text-[10px]">
             <div>
@@ -149,32 +149,32 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
         </div>
       )}
 
-      {activeSideTab === "GNN" && (
+      {activeSideTab === "RISK" && (
         <div className="p-3 space-y-3 flex-1 overflow-y-auto">
           <div className="text-[10px] text-[#159570] font-semibold uppercase flex items-center gap-1">
-            <ShieldCheck className="h-3.5 w-3.5" /> GNN CONTAGION SIGNALS
+            <ShieldCheck className="h-3.5 w-3.5" /> SPILLOVER RISK
           </div>
           <div className="bg-[#111614] p-2.5 rounded-sm border border-white/[0.065] space-y-2 text-[11px]">
             <div className="flex justify-between">
-              <span className="text-[#68716C]">System Contagion:</span>
+              <span className="text-[#68716C]">Market spillover:</span>
               <span className="text-[#B89655] font-semibold">
                 {gnnSignal?.systemic_contagion || 0.38} ({gnnSignal?.contagion_status || "MODERATE"})
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#68716C]">Gamma Squeeze Prob:</span>
+              <span className="text-[#68716C]">Sharp move risk:</span>
               <span className="text-[#42A77A] font-semibold">
                 {((gnnSignal?.gamma_squeeze_prob || 0.14) * 100).toFixed(0)}%
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#68716C]">Predicted IV Drift:</span>
+              <span className="text-[#68716C]">Volatility change:</span>
               <span className="text-[#F2F0E8] font-semibold">
                 +{gnnSignal?.predicted_iv_drift || 0.45} vol pts
               </span>
             </div>
             <div className="pt-2 border-t border-white/[0.065]">
-              <div className="text-[10px] text-[#68716C] mb-1">High Contagion Assets:</div>
+              <div className="text-[10px] text-[#68716C] mb-1">Most at-risk stocks:</div>
               <div className="flex flex-wrap gap-1">
                 {(gnnSignal?.high_risk_nodes || ["TATAMOTORS", "TATASTEEL"]).map((sym) => (
                   <span key={sym} className="px-1.5 py-0.5 bg-[#C45D62]/10 border border-[#C45D62]/25 text-[#C45D62] rounded-sm text-[10px] font-semibold">

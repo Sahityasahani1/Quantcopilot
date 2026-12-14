@@ -809,14 +809,14 @@ export const TradingTerminal: React.FC = () => {
             title="Open Dedicated Fullscreen Synced Equity Terminal"
             className="flex items-center space-x-1 px-2 py-1 rounded-sm text-xs font-medium text-[#159570] hover:bg-[#159570]/15 border border-[#159570]/40 transition-all ml-1 shadow-sm"
           >
-            <span>FULL EQUITY TERMINAL</span>
+            <span>FULL-SCREEN CHART</span>
             <ArrowUpRight className="h-3 w-3" />
           </button>
         </div>
 
         <div className="flex items-center space-x-3 text-xs font-mono">
           <span className="text-[#A7ADA8] flex items-center gap-1.5 text-[11px]">
-            <Activity className="h-3.5 w-3.5 text-[#159570]" /> GNN RISK ENGINE ACTIVE
+            <Activity className="h-3.5 w-3.5 text-[#159570]" /> RISK MONITOR ACTIVE
           </span>
         </div>
       </div>
@@ -924,7 +924,7 @@ export const TradingTerminal: React.FC = () => {
             {selectedSplitContract && (
               <div className="flex-1 flex flex-col border-l border-white/[0.065]">
                 <div className="px-3 py-1 bg-[#0C100F] border-b border-white/[0.065] flex justify-between items-center text-[11px] shrink-0 font-sans">
-                  <span className="font-semibold text-[#F2F0E8] font-mono">{selectedSplitContract} &bull; DERIVATIVE</span>
+                  <span className="font-semibold text-[#F2F0E8] font-mono">{selectedSplitContract} &bull; F&amp;O CONTRACT</span>
                   <button onClick={() => setSelectedSplitContract(null)} className="text-[#A7ADA8] hover:text-[#F2F0E8]">
                     <X className="h-3.5 w-3.5" />
                   </button>

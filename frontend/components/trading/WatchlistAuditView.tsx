@@ -294,13 +294,13 @@ export const WatchlistAuditView: React.FC = () => {
             </div>
             <div>
               <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-[#F2F0E8] flex items-center gap-2.5">
-                Live Watchlist &amp; Predictive Audit Desk
+                Watchlist &amp; Prices
                 <span className="text-xs px-2 py-0.5 rounded-sm font-mono font-medium bg-[#161C19] text-[#159570] border border-[#159570]/25">
-                  CMP REALTIME
+                  LIVE PRICES
                 </span>
               </h1>
               <p className="text-xs text-[#A7ADA8] mt-0.5">
-                Dynamic Current Market Price quotes with multi-horizon AI price forecast cones &amp; institutional governance audits.
+                Live prices for your watchlist, with AI price forecasts and a policy check on each stock.
               </p>
             </div>
           </div>
@@ -342,7 +342,7 @@ export const WatchlistAuditView: React.FC = () => {
             }}
             disabled={isQuotesLoading}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#161C19] hover:bg-[#1B2420] border border-white/[0.065] rounded-sm text-xs font-medium text-[#F2F0E8] transition-colors disabled:opacity-50"
-            title="Force immediate quotes & audit refresh"
+            title="Refresh prices and AI outlook now"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isQuotesLoading ? "animate-spin text-[#159570]" : "text-[#68716C]"}`} />
             <span>Refresh Now</span>
@@ -422,7 +422,7 @@ export const WatchlistAuditView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-[#A7ADA8] mr-1 flex items-center gap-1">
             <Sliders className="w-3.5 h-3.5 text-[#68716C]" />
-            <span>Stance:</span>
+            <span>View:</span>
           </span>
           {(["ALL", "BULLISH", "ACCUMULATION", "BEARISH"] as const).map((stance) => (
             <button
@@ -524,7 +524,7 @@ export const WatchlistAuditView: React.FC = () => {
                   <div className="mt-3.5 pt-3 border-t border-white/[0.065] flex items-baseline justify-between">
                     <div>
                       <span className="text-[10px] uppercase font-medium text-[#68716C] block tracking-wider">
-                        Current Market Price (CMP)
+                        Current price
                       </span>
                       <div className="text-xl font-semibold font-mono text-[#F2F0E8] mt-0.5">
                         <LiveTickPrice
@@ -568,7 +568,7 @@ export const WatchlistAuditView: React.FC = () => {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 text-xs text-[#F2F0E8] font-medium">
                         <Target className="w-3.5 h-3.5 text-[#159570]" />
-                        <span>AI Price Forecast Audit</span>
+                        <span>AI price outlook</span>
                       </div>
                       <span className="text-[10px] font-mono text-[#68716C]">
                         Horizon: 14 Days
@@ -578,7 +578,7 @@ export const WatchlistAuditView: React.FC = () => {
                     {/* Target & Expected Return */}
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div className="bg-[#111614] p-2 rounded-sm border border-white/[0.04]">
-                        <span className="text-[10px] text-[#68716C] block">Projected CMP Target</span>
+                        <span className="text-[10px] text-[#68716C] block">Projected target price</span>
                         <span className="font-mono font-semibold text-[#F2F0E8] text-sm">
                           ₹{targetPrice.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
@@ -664,7 +664,7 @@ export const WatchlistAuditView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Bottom Actions: Inspect Audit & Add to Portfolio */}
+                {/* Bottom Actions: View details & Add to Portfolio */}
                 <div className="mt-4 pt-3 border-t border-white/[0.065] flex items-center justify-between gap-2">
                   <button
                     onClick={() => setSelectedAuditDrawer(audit || null)}
@@ -672,7 +672,7 @@ export const WatchlistAuditView: React.FC = () => {
                     className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-sm bg-[#161C19] hover:bg-[#1B2420] text-xs font-medium text-[#A7ADA8] hover:text-[#F2F0E8] border border-white/[0.065] transition-colors disabled:opacity-50"
                   >
                     <Eye className="w-3.5 h-3.5 text-[#68716C]" />
-                    <span>Audit Detail</span>
+                    <span>Details</span>
                   </button>
 
                   <button
@@ -701,9 +701,9 @@ export const WatchlistAuditView: React.FC = () => {
               <thead className="bg-[#0C100F] text-[#68716C] font-mono uppercase text-[10px] tracking-wider border-b border-white/[0.065]">
                 <tr>
                   <th className="py-3 px-4">Symbol / Name</th>
-                  <th className="py-3 px-4">Current Price (CMP)</th>
-                  <th className="py-3 px-4">24h Change</th>
-                  <th className="py-3 px-4">AI Stance</th>
+                  <th className="py-3 px-4">Current price</th>
+                  <th className="py-3 px-4">Day change</th>
+                  <th className="py-3 px-4">AI view</th>
                   <th className="py-3 px-4">Target (14d)</th>
                   <th className="py-3 px-4">Expected Return</th>
                   <th className="py-3 px-4">AI Confidence</th>
@@ -769,7 +769,7 @@ export const WatchlistAuditView: React.FC = () => {
                             onClick={() => setSelectedAuditDrawer(audit || null)}
                             disabled={!audit}
                             className="p-1.5 rounded-sm hover:bg-[#1B2420] text-[#68716C] hover:text-[#F2F0E8] transition-colors"
-                            title="Inspect Audit"
+                            title="View details"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
@@ -843,7 +843,7 @@ export const WatchlistAuditView: React.FC = () => {
             {/* Forecast metrics grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="bg-[#0C100F] p-3 rounded-sm border border-white/[0.04]">
-                <span className="text-[10px] text-[#68716C] block">Spot CMP</span>
+                <span className="text-[10px] text-[#68716C] block">Current price</span>
                 <span className="font-mono font-semibold text-[#F2F0E8] text-base">
                   ₹{selectedAuditDrawer.spot_price.toFixed(2)}
                 </span>
@@ -980,13 +980,13 @@ export const WatchlistAuditView: React.FC = () => {
               <>
                 <div className="bg-[#0C100F] p-3 rounded-sm border border-white/[0.065] space-y-1.5">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#68716C]">Current Market Price (CMP):</span>
+                    <span className="text-[#68716C]">Current market price:</span>
                     <span className="font-mono font-medium text-[#F2F0E8]">
                       ₹{(orderModalStock.quote?.price ?? indianTickers[orderModalStock.symbol.replace("-EQ","")]?.price ?? orderModalStock.audit?.spot_price ?? 2400).toFixed(2)}
                     </span>
                   </div>
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#68716C]">AI 14d Target Objective:</span>
+                    <span className="text-[#68716C]">AI 14-day target:</span>
                     <span className="font-mono font-medium text-[#42A77A]">
                       ₹{(orderModalStock.audit?.future_prediction?.target_price ?? 0).toFixed(2)}
                     </span>

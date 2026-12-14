@@ -114,7 +114,7 @@ export const StrategyLab: React.FC = () => {
   const { applyOmsFill, setActiveTab: setRootActiveTab } = usePortfolioStore();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
   const [activeSubTab, setActiveSubTab] = useState<"DRL_AGENT" | "DEEP_FORECASTER">("DRL_AGENT");
-  const [selectedHorizon, setSelectedHorizon] = useState<30 | 60 | 90>(90);
+
   
   // Backtest parameters
   const [capital, setCapital] = useState<number>(100000);
@@ -137,7 +137,7 @@ export const StrategyLab: React.FC = () => {
   const drlAction = normalizeDrlAction(drlSignal?.recommendedAction);
 
   // Fetch live signals and backtests
-  const fetchStrategyData = async (symbol: string, horizon: number = selectedHorizon) => {
+  const fetchStrategyData = async (symbol: string) => {
     setIsLoading(true);
     try {
       // 1. Fetch DRL Live Signal
@@ -173,7 +173,7 @@ export const StrategyLab: React.FC = () => {
       }
 
       // 3. Fetch Deep Forecaster (multi-horizon)
-      const fcRes = await fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}?horizon=${horizon}`);
+      const fcRes = await fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}`);
       if (fcRes.ok) {
         const fcJson = await fcRes.json();
         setForecastData(fcJson);
@@ -186,11 +186,11 @@ export const StrategyLab: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchStrategyData(selectedSymbol, selectedHorizon);
-  }, [selectedSymbol, selectedHorizon]);
+    fetchStrategyData(selectedSymbol);
+  }, [selectedSymbol]);
 
   const handleRunBacktest = () => {
-    fetchStrategyData(selectedSymbol, selectedHorizon);
+    fetchStrategyData(selectedSymbol);
   };
 
   const handleDeploySignal = async () => {
@@ -242,7 +242,7 @@ export const StrategyLab: React.FC = () => {
         setDeploymentNotification({
           status: "FILLED",
           orderId: order.id,
-          message: `OMS filled ${order.filled_qty || qty} units of ${order.symbol} (${positionSide}) after pre-trade RMS.`,
+          message: `Order filled: ${order.filled_qty || qty} units of ${order.symbol} (${positionSide}).`,
         });
       } else {
         setDeploymentNotification({
@@ -301,7 +301,7 @@ export const StrategyLab: React.FC = () => {
     };
   }, [equityPoints]);
 
-  // Quantile Fan Chart Calculations (Temporal Attention)
+  // Quantile Fan Chart Calculations (Price Outlook)
   const fanWidth = 760;
   const fanHeight = 260;
   const fanPadding = { top: 25, right: 35, bottom: 30, left: 65 };
@@ -385,14 +385,14 @@ export const StrategyLab: React.FC = () => {
           <div>
             <div className="flex items-center space-x-2">
               <h2 className="text-sm font-semibold font-sans tracking-wide text-[#F2F0E8] uppercase">
-                STRATEGY LAB &amp; DEEP LEARNING STUDIO
+                STRATEGY LAB &amp; AI STUDIO
               </h2>
-              <span className="bg-[#161C19] text-[#A7ADA8] text-[10px] font-mono font-medium px-2 py-0.5 rounded-sm border border-white/[0.065]">
-                PyTorch Neural Core
+              <span className="bg-[#161C19] text-[#A7ADA8] text-[10px] font-mono font-medium px-2 py-0.5 rounded-sm border border-white/[0.065] whitespace-nowrap shrink-0">
+                AI Engine
               </span>
             </div>
             <p className="text-xs text-[#A7ADA8] font-sans mt-0.5">
-              Deep Reinforcement Learning (Actor-Critic) policy execution &amp; Multi-Horizon Attention Forecaster.
+              AI trade signals and a multi-day price outlook.
             </p>
           </div>
         </div>
@@ -409,7 +409,7 @@ export const StrategyLab: React.FC = () => {
               }`}
             >
               <Bot className="h-3.5 w-3.5" />
-              DRL Policy Agent
+              AI Signal Agent
             </button>
             <button
               onClick={() => setActiveSubTab("DEEP_FORECASTER")}
@@ -420,7 +420,7 @@ export const StrategyLab: React.FC = () => {
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              Temporal Attention
+              Price Outlook
             </button>
           </div>
 
@@ -492,7 +492,7 @@ export const StrategyLab: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#111614] hover:bg-[#1B2420] text-[#F2F0E8] border border-white/[0.065] rounded-sm text-xs font-medium transition-colors ml-4"
           >
             <span>
-              {deploymentNotification.status === "FILLED" ? "View In Portfolio" : "Open Order Blotter"}
+              {deploymentNotification.status === "FILLED" ? "View In Portfolio" : "Open Order History"}
             </span>
             <ExternalLink className="h-3.5 w-3.5 text-[#A7ADA8]" />
           </button>
@@ -512,7 +512,7 @@ export const StrategyLab: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <Cpu className="h-4 w-4 text-[#159570]" />
                   <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                    LIVE DRL AGENT DECISION
+                    LIVE AI DECISION
                   </span>
                 </div>
                 <span className="text-xs font-mono text-[#A7ADA8] tabular-nums">
@@ -535,10 +535,10 @@ export const StrategyLab: React.FC = () => {
                 <div className="text-right font-mono">
                   <div className="text-[10px] font-sans text-[#A7ADA8] uppercase tracking-wider mb-1">Action Confidence</div>
                   <div className="text-2xl font-bold text-[#C8A96B] tabular-nums">
-                    {drlSignal?.confidencePct || 0}%
+                    {drlSignal?.confidencePct != null ? `${Number(drlSignal.confidencePct).toFixed(1)}%` : "—"}
                   </div>
                   <div className="text-[10px] text-[#68716C] tabular-nums">
-                    Entropy: {drlSignal?.policyEntropy || 0.5}
+                    Uncertainty: {drlSignal?.policyEntropy != null ? Number(drlSignal.policyEntropy).toFixed(3) : "—"}
                   </div>
                 </div>
               </div>
@@ -578,8 +578,8 @@ export const StrategyLab: React.FC = () => {
                 )}
                 <span>
                   {isDeploying
-                    ? "Validating pre-trade RMS…"
-                    : `Deploy Signal to OMS (${drlSignal?.recommendedQuantity || 1} Qty)`}
+                    ? "Checking order limits…"
+                    : `Place Order (${drlSignal?.recommendedQuantity || 1} Qty)`}
                 </span>
               </button>
             </div>
@@ -589,9 +589,9 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-center justify-between border-b border-white/[0.065] pb-3">
                 <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-1.5">
                   <BarChart3 className="h-4 w-4 text-[#159570]" />
-                  POLICY ACTION PROBABILITIES
+                  CHANCES OF EACH ACTION
                 </span>
-                <span className="text-[10px] font-mono text-[#68716C]">Softmax Output</span>
+                <span className="text-[10px] font-mono text-[#68716C]">Probability breakdown</span>
               </div>
 
               <div className="space-y-2.5 pt-1">
@@ -611,7 +611,7 @@ export const StrategyLab: React.FC = () => {
                         {item.action}
                       </span>
                       <div className="space-x-2 text-[#A7ADA8] tabular-nums">
-                        <span>Q: {item.qValue > 0 ? `+${item.qValue}` : item.qValue}</span>
+                        <span>Score: {item.qValue > 0 ? `+${item.qValue}` : item.qValue}</span>
                         <span className="font-semibold text-[#F2F0E8]">{item.probPct}%</span>
                       </div>
                     </div>
@@ -635,18 +635,18 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-center justify-between border-b border-white/[0.065] pb-3">
                 <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-1.5">
                   <Eye className="h-4 w-4 text-[#159570]" />
-                  TOP NEURAL SIGNAL DRIVERS
+                  WHAT'S DRIVING THIS SIGNAL
                 </span>
-                <span className="text-[10px] font-mono text-[#68716C]">Feature Importance</span>
+                <span className="text-[10px] font-mono text-[#68716C]">Impact on decision</span>
               </div>
 
               <div className="space-y-2 pt-1 font-sans">
                 {(drlSignal?.topSignalDrivers || [
-                  { feature: "Normalized Return Momentum", importancePct: 26.5 },
-                  { feature: "RSI Divergence Vector (14)", importancePct: 22.1 },
-                  { feature: "Order Book Imbalance (5-Level)", importancePct: 18.4 },
-                  { feature: "GNN Contagion Spillover Risk", importancePct: 16.8 },
-                  { feature: "Volatility Regime Z-Score", importancePct: 16.2 }
+                  { feature: "Price momentum", importancePct: 26.5 },
+                  { feature: "RSI divergence (14-day)", importancePct: 22.1 },
+                  { feature: "Buy vs sell orders (5 levels)", importancePct: 18.4 },
+                  { feature: "Spillover risk from linked stocks", importancePct: 16.8 },
+                  { feature: "Volatility vs normal", importancePct: 16.2 }
                 ]).map((feat, idx) => (
                   <div key={feat.feature} className="flex items-center justify-between text-xs py-1 border-b border-white/[0.04] last:border-0">
                     <span className="text-[#A7ADA8] truncate max-w-[160px]">
@@ -676,7 +676,7 @@ export const StrategyLab: React.FC = () => {
                     QUANT COPILOT AI TRADER BRIEFING &amp; PLAYBOOK
                   </h3>
                   <p className="text-[11px] text-[#A7ADA8] font-sans">
-                    Plain-English policy translation: Conviction breakdown, execution guidelines &amp; risk invalidation.
+                    What this means: how confident we are, how to enter, and where the idea is wrong.
                   </p>
                 </div>
               </div>
@@ -687,7 +687,7 @@ export const StrategyLab: React.FC = () => {
                   Conviction: <strong className="text-[#42A77A]">{drlSignal?.confidenceBreakdown?.directionalConviction ?? drlSignal?.confidencePct ?? 68}%</strong>
                 </div>
                 <div className="px-2 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.065] text-[#A7ADA8]">
-                  Model Certainty: <strong className="text-[#C8A96B]">{drlSignal?.confidenceBreakdown?.modelCertaintyPct ?? 82}%</strong>
+                  Signal confidence: <strong className="text-[#C8A96B]">{drlSignal?.confidenceBreakdown?.modelCertaintyPct ?? 82}%</strong>
                 </div>
                 <div className="px-2 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.065] text-[#A7ADA8]">
                   Upside: <strong className="text-[#42A77A]">+{drlSignal?.confidenceBreakdown?.upsidePotentialPct ?? 3.8}%</strong>
@@ -703,10 +703,10 @@ export const StrategyLab: React.FC = () => {
               <Bot className="h-4 w-4 text-[#159570] shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-[#42A77A] block mb-0.5 text-[11px] uppercase tracking-wider">
-                  Model Decision Rationale:
+                  Why the AI says this:
                 </span>
                 <span className="text-[#D8DCDA]">
-                  {drlSignal?.aiReasoning || `Actor-Critic policy favors a ${drlSignal?.recommendedAction || "LONG"} posture with ${drlSignal?.confidencePct || 68}% conviction. Neural feature attention confirms favorable risk-reward with high directional momentum.`}
+                  {drlSignal?.aiReasoning || `The AI favours a ${drlSignal?.recommendedAction || "neutral"} posture. Signal strength and price action support the current view.`}
                 </span>
               </div>
             </div>
@@ -722,7 +722,7 @@ export const StrategyLab: React.FC = () => {
                   {drlSignal?.userPlaybook?.stance || (drlSignal?.recommendedAction === "LONG" ? "Momentum Long" : drlSignal?.recommendedAction === "SHORT" ? "Protective Short" : "Hedging Stance")}
                 </div>
                 <div className="text-[11px] text-[#68716C]">
-                  R:R Ratio: <strong className="text-[#F2F0E8] font-mono">1 : {drlSignal?.userPlaybook?.riskRewardRatio ?? 2.4}</strong>
+                  Reward vs risk: <strong className="text-[#F2F0E8] font-mono">1 : {drlSignal?.userPlaybook?.riskRewardRatio ?? 2.4}</strong>
                 </div>
               </div>
 
@@ -748,20 +748,20 @@ export const StrategyLab: React.FC = () => {
                   T1: ₹{drlSignal?.userPlaybook?.targetMilestone1 ? drlSignal.userPlaybook.targetMilestone1.toLocaleString("en-IN") : (drlSignal?.suggestedTarget?.toLocaleString("en-IN") || "—")}
                 </div>
                 <div className="text-[11px] text-[#A7ADA8] font-mono">
-                  T2: ₹{drlSignal?.userPlaybook?.targetMilestone2 ? drlSignal.userPlaybook.targetMilestone2.toLocaleString("en-IN") : "—"} (Runner)
+                  T2: ₹{drlSignal?.userPlaybook?.targetMilestone2 ? drlSignal.userPlaybook.targetMilestone2.toLocaleString("en-IN") : "—"} (trail target)
                 </div>
               </div>
 
               {/* Playbook 4: Invalidation & Sizing */}
               <div className="bg-[#0C100F] border border-white/[0.065] rounded-sm p-3 space-y-1">
                 <span className="text-[10px] text-[#A7ADA8] uppercase font-medium block">
-                  Invalidation &amp; Sizing
+                  Exit &amp; size
                 </span>
                 <div className="font-semibold text-[#C45D62] text-[11px] leading-tight truncate" title={drlSignal?.userPlaybook?.invalidationRule}>
-                  {drlSignal?.userPlaybook?.invalidationRule || `Stop if bar closes < ₹${drlSignal?.suggestedStopLoss || "—"}`}
+                  {drlSignal?.userPlaybook?.invalidationRule || `Exit if price closes below ₹${drlSignal?.suggestedStopLoss || "—"}`}
                 </div>
                 <div className="text-[11px] text-[#C8A96B] font-mono mt-0.5">
-                  {drlSignal?.userPlaybook?.sizingAdvice || "Moderate Kelly Sizing"}
+                  {drlSignal?.userPlaybook?.sizingAdvice || "Moderate position size"}
                 </div>
               </div>
             </div>
@@ -771,9 +771,9 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-start gap-2 bg-[#0C100F]/60 p-2 rounded-sm border border-white/[0.04]">
                 <Info className="h-3.5 w-3.5 text-[#159570] shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Policy Entropy ({drlSignal?.policyEntropy || 0.45})</strong>
+                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Signal uncertainty ({drlSignal?.policyEntropy != null ? Number(drlSignal.policyEntropy).toFixed(2) : "—"})</strong>
                   <span className="text-[#68716C] leading-tight block">
-                    {drlSignal?.metricExplanations?.policyEntropy || "Quantifies model certainty. Lower entropy means the neural network is razor-focused on its trade decision."}
+                    {drlSignal?.metricExplanations?.policyEntropy || "How sure the AI is. Lower uncertainty means it is focused on this decision."}
                   </span>
                 </div>
               </div>
@@ -781,9 +781,9 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-start gap-2 bg-[#0C100F]/60 p-2 rounded-sm border border-white/[0.04]">
                 <Info className="h-3.5 w-3.5 text-[#C8A96B] shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Critic State Value ({drlSignal?.stateValue || 1.42})</strong>
+                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Expected value ({drlSignal?.stateValue != null ? Number(drlSignal.stateValue).toFixed(2) : "—"})</strong>
                   <span className="text-[#68716C] leading-tight block">
-                    {drlSignal?.metricExplanations?.stateValue || "The expected cumulative return discounted over future holding periods evaluated by the critic network."}
+                    {drlSignal?.metricExplanations?.stateValue || "The return this trade is expected to add, based on how the AI scores similar setups."}
                   </span>
                 </div>
               </div>
@@ -791,9 +791,9 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-start gap-2 bg-[#0C100F]/60 p-2 rounded-sm border border-white/[0.04]">
                 <Info className="h-3.5 w-3.5 text-[#42A77A] shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Kelly Position Factor ({drlSignal?.sizingFactor || 0.45})</strong>
+                  <strong className="text-[#F2F0E8] block text-[10px] uppercase">Position size guidance ({drlSignal?.sizingFactor != null ? Number(drlSignal.sizingFactor).toFixed(2) : "—"})</strong>
                   <span className="text-[#68716C] leading-tight block">
-                    {drlSignal?.metricExplanations?.sizingFactor || "Calculates mathematically optimal position sizing to compound capital while protecting from drawdown."}
+                    {drlSignal?.metricExplanations?.sizingFactor || "Suggests how much of your capital to commit so one bad trade does not hurt much."}
                   </span>
                 </div>
               </div>
@@ -803,7 +803,7 @@ export const StrategyLab: React.FC = () => {
           {/* Institutional Performance Metrics Banner */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
-              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Sharpe Ratio</div>
+              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Return vs risk</div>
               <div className="text-lg font-bold text-[#F2F0E8]">
                 {backtestData ? backtestData.sharpeRatio : "--"}
               </div>
@@ -811,15 +811,15 @@ export const StrategyLab: React.FC = () => {
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
-              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Alpha vs Index</div>
+              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Vs Nifty</div>
               <div className="text-lg font-bold text-[#42A77A]">
                 {backtestData ? `${backtestData.alphaPct >= 0 ? "+" : ""}${backtestData.alphaPct}%` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Excess Return</div>
+              <div className="text-[9px] text-[#68716C]">Extra return</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
-              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Max Drawdown</div>
+              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Worst fall</div>
               <div className="text-lg font-bold text-[#C45D62]">
                 {backtestData ? `${backtestData.maxDrawdownPct}%` : "--"}
               </div>
@@ -835,15 +835,15 @@ export const StrategyLab: React.FC = () => {
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
-              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Profit Factor</div>
+              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Winners vs losers</div>
               <div className="text-lg font-bold text-[#F2F0E8]">
                 {backtestData ? `${backtestData.profitFactor}x` : "--"}
               </div>
-              <div className="text-[9px] text-[#68716C]">Sortino: {backtestData ? backtestData.sortinoRatio : "--"}</div>
+              <div className="text-[9px] text-[#68716C]">Downside risk: {backtestData ? backtestData.sortinoRatio : "--"}</div>
             </div>
 
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-3.5 space-y-1 font-mono tabular-nums">
-              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">Agent Return</div>
+              <div className="text-[10px] font-sans font-semibold text-[#A7ADA8] uppercase tracking-wider">AI strategy return</div>
               <div className="text-lg font-bold text-[#42A77A]">
                 {backtestData ? `${backtestData.agentReturnPct >= 0 ? "+" : ""}${backtestData.agentReturnPct}%` : "--"}
               </div>
@@ -859,17 +859,17 @@ export const StrategyLab: React.FC = () => {
                 <div className="flex items-center space-x-3">
                   <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-2">
                     <TrendingUp className="h-4 w-4 text-[#159570]" />
-                    CUMULATIVE EQUITY: DRL NEURAL AGENT VS BUY &amp; HOLD
+                    GROWTH OVER TIME: AI STRATEGY VS BUY &amp; HOLD
                   </span>
                 </div>
                 <div className="flex items-center space-x-4 text-xs font-mono tabular-nums">
                   <div className="flex items-center space-x-1.5">
                     <div className="w-2.5 h-2.5 rounded-xs bg-[#42A77A]" />
-                    <span className="text-[#42A77A] font-medium">DRL Agent (+{backtestData?.agentReturnPct || 24.5}%)</span>
+                    <span className="text-[#42A77A] font-medium">AI strategy {backtestData?.agentReturnPct != null ? `(${Number(backtestData.agentReturnPct) >= 0 ? "+" : ""}${Number(backtestData.agentReturnPct).toFixed(1)}%)` : ""}</span>
                   </div>
                   <div className="flex items-center space-x-1.5">
                     <div className="w-2.5 h-0.5 bg-[#7D8782]" />
-                    <span className="text-[#A7ADA8]">Buy &amp; Hold (+{backtestData?.benchmarkReturnPct || 11.2}%)</span>
+                    <span className="text-[#A7ADA8]">Buy &amp; Hold {backtestData?.benchmarkReturnPct != null ? `(${Number(backtestData.benchmarkReturnPct) >= 0 ? "+" : ""}${Number(backtestData.benchmarkReturnPct).toFixed(1)}%)` : ""}</span>
                   </div>
                 </div>
               </div>
@@ -1016,7 +1016,7 @@ export const StrategyLab: React.FC = () => {
                   className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] font-sans text-xs font-semibold uppercase tracking-wider py-2.5 rounded-sm transition-colors disabled:opacity-50"
                 >
                   <Zap className="h-4 w-4" />
-                  <span>{isLoading ? "Simulating Agent..." : "Run Neural Backtest"}</span>
+                  <span>{isLoading ? "Running backtest..." : "Run Backtest"}</span>
                 </button>
               </div>
             </div>
@@ -1031,11 +1031,11 @@ export const StrategyLab: React.FC = () => {
                   ALGORITHMIC SIMULATED TRADE EXECUTION LOG
                 </span>
                 <span className="text-[10px] font-mono text-[#A7ADA8] bg-[#161C19] px-2 py-0.5 rounded-sm border border-white/[0.065]">
-                  {backtestData?.executionLatencyMs ? `${backtestData.executionLatencyMs.toFixed(2)} ms latency` : "< 3.5 ms"}
+                  {backtestData?.executionLatencyMs != null ? `${backtestData.executionLatencyMs.toFixed(2)} ms latency` : "Latency unavailable"}
                 </span>
               </div>
               <div className="text-xs font-mono text-[#A7ADA8]">
-                Executed Trades: <span className="font-semibold text-[#F2F0E8]">{backtestData?.simulatedTrades?.length || 0}</span> | Win Rate: <span className="font-semibold text-[#42A77A]">{backtestData?.winRatePct || 65.5}%</span>
+                Executed Trades: <span className="font-semibold text-[#F2F0E8]">{backtestData?.simulatedTrades?.length || 0}</span> | Win Rate: <span className="font-semibold text-[#42A77A]">{backtestData?.winRatePct != null ? `${Number(backtestData.winRatePct).toFixed(1)}%` : "—"}</span>
               </div>
             </div>
 
@@ -1104,203 +1104,87 @@ export const StrategyLab: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* Temporal Attention Forecaster View */
+        /* Price Outlook Forecaster View */
         <div className="space-y-6">
-          {/* Multi-Horizon Control Strip */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#111614] border border-white/[0.065] p-3.5 rounded-sm">
-            <div className="flex items-center space-x-2">
-              <Compass className="h-4 w-4 text-[#159570]" />
-              <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                Multi-Horizon Neural Projection Scope
-              </span>
-              <span className="text-[10px] font-mono text-[#A7ADA8] bg-[#161C19] px-2 py-0.5 rounded-sm border border-white/[0.065]">
-                Horizon T={selectedHorizon} Trading Days
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 bg-[#0C100F] p-1 rounded-sm border border-white/[0.065]">
-              <span className="text-[10px] font-sans font-semibold text-[#68716C] px-2 uppercase">Forecast Horizon:</span>
-              {[30, 60, 90].map((h) => (
-                <button
-                  key={h}
-                  onClick={() => setSelectedHorizon(h as 30 | 60 | 90)}
-                  className={`px-3 py-1 text-xs font-mono rounded-xs transition-colors ${
-                    selectedHorizon === h
-                      ? "bg-[#159570] text-[#F2F0E8] font-bold shadow-sm"
-                      : "text-[#A7ADA8] hover:text-[#F2F0E8] hover:bg-white/[0.04]"
-                  }`}
-                >
-                  {h} Days
-                </button>
-              ))}
-            </div>
+          {/* Price Outlook Header & Model Horizon */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#111614] border border-white/[0.065] p-3.5 rounded-sm">
+          <div className="flex items-center space-x-2">
+            <Compass className="h-4 w-4 text-[#159570]" />
+            <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
+              PRICE OUTLOOK
+            </span>
+            <span className="text-[10px] font-mono text-[#A7ADA8] bg-[#161C19] px-2 py-0.5 rounded-sm border border-white/[0.065]">
+              Model horizon: {forecastData?.horizonBars || 20} trading days
+            </span>
           </div>
+          <span className="text-[11px] text-[#68716C] font-sans">
+            Longer 30/60/90-day projections are not produced by this model yet.
+          </span>
+        </div>
 
-          {/* Dedicated 30, 60 & 90 Days Milestone Forecast Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* 30-Day Milestone */}
-            {(() => {
-              const m30 = forecastData?.horizon_30d || forecastData?.multiHorizonForecast?.horizon_30d;
-              const curP = forecastData?.currentPrice || 1000;
-              const predP = m30?.predictedPrice || curP * 1.025;
-              const retPct = m30?.expectedReturnPct ?? 2.5;
-              const isBull = retPct >= 0;
-              return (
-                <div className={`bg-[#111614] border rounded-sm p-4 space-y-2.5 transition-all ${
-                  selectedHorizon === 30 ? "border-[#159570] shadow-md shadow-[#159570]/10" : "border-white/[0.065]"
-                }`}>
-                  <div className="flex items-center justify-between border-b border-white/[0.065] pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <Target className="h-4 w-4 text-[#159570]" />
-                      <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                        30-Day Milestone
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-sm bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]">
-                      {m30?.targetDate || "30 Days Forward"}
-                    </span>
-                  </div>
+        {/* Milestone cards are shown only when the API returns them */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {([
+            { days: 30, data: forecastData?.horizon_30d || forecastData?.multiHorizonForecast?.horizon_30d },
+            { days: 60, data: forecastData?.horizon_60d || forecastData?.multiHorizonForecast?.horizon_60d },
+            { days: 90, data: forecastData?.horizon_90d || forecastData?.multiHorizonForecast?.horizon_90d }
+          ] as Array<{ days: number; data: any }>).map(({ days, data }) => (
+            <div key={days} className="bg-[#111614] border border-white/[0.065] rounded-sm p-4 space-y-2.5">
+              <div className="flex items-center justify-between border-b border-white/[0.065] pb-2">
+                <div className="flex items-center gap-1.5">
+                  <Target className="h-4 w-4 text-[#159570]" />
+                  <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
+                    {days}-Day Milestone
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-sm bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]">
+                  {data?.targetDate || `${days} days ahead`}
+                </span>
+              </div>
+              {data?.predictedPrice != null ? (
+                <>
                   <div className="flex items-baseline justify-between font-mono">
                     <div>
                       <span className="text-[10px] text-[#68716C] block uppercase font-sans">Target Price</span>
                       <span className="text-xl font-bold text-[#F2F0E8] tabular-nums">
-                        ₹{predP.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        ₹{Number(data.predictedPrice).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] text-[#68716C] block uppercase font-sans">Expected Return</span>
-                      <span className={`text-sm font-semibold flex items-center justify-end gap-0.5 ${isBull ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
-                        {isBull ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                        {isBull ? "+" : ""}{retPct.toFixed(2)}%
+                      <span className={`text-sm font-semibold ${(data.expectedReturnPct ?? 0) >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
+                        {(data.expectedReturnPct ?? 0) >= 0 ? "+" : ""}{Number(data.expectedReturnPct ?? 0).toFixed(2)}%
                       </span>
                     </div>
                   </div>
                   <div className="space-y-1 pt-1 border-t border-white/[0.04] text-[11px] font-mono">
                     <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">80% Quantile Corridor:</span>
-                      <span>₹{(m30?.lower80 ?? predP * 0.97).toFixed(1)} – ₹{(m30?.upper80 ?? predP * 1.03).toFixed(1)}</span>
+                      <span className="font-sans text-[#68716C]">80% likely range:</span>
+                      <span>{data.lower80 != null ? `₹${Number(data.lower80).toFixed(1)} - ₹${Number(data.upper80).toFixed(1)}` : "—"}</span>
                     </div>
                     <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">95% Quantile Corridor:</span>
-                      <span>₹{(m30?.lower95 ?? predP * 0.94).toFixed(1)} – ₹{(m30?.upper95 ?? predP * 1.06).toFixed(1)}</span>
+                      <span className="font-sans text-[#68716C]">95% likely range:</span>
+                      <span>{data.lower95 != null ? `₹${Number(data.lower95).toFixed(1)} - ₹${Number(data.upper95).toFixed(1)}` : "—"}</span>
                     </div>
                   </div>
-                </div>
-              );
-            })()}
-
-            {/* 60-Day Milestone */}
-            {(() => {
-              const m60 = forecastData?.horizon_60d || forecastData?.multiHorizonForecast?.horizon_60d;
-              const curP = forecastData?.currentPrice || 1000;
-              const predP = m60?.predictedPrice || curP * 1.05;
-              const retPct = m60?.expectedReturnPct ?? 5.0;
-              const isBull = retPct >= 0;
-              return (
-                <div className={`bg-[#111614] border rounded-sm p-4 space-y-2.5 transition-all ${
-                  selectedHorizon === 60 ? "border-[#C8A96B] shadow-md shadow-[#C8A96B]/10" : "border-white/[0.065]"
-                }`}>
-                  <div className="flex items-center justify-between border-b border-white/[0.065] pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <Target className="h-4 w-4 text-[#C8A96B]" />
-                      <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                        60-Day Milestone
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-sm bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]">
-                      {m60?.targetDate || "60 Days Forward"}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between font-mono">
-                    <div>
-                      <span className="text-[10px] text-[#68716C] block uppercase font-sans">Target Price</span>
-                      <span className="text-xl font-bold text-[#F2F0E8] tabular-nums">
-                        ₹{predP.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-[#68716C] block uppercase font-sans">Expected Return</span>
-                      <span className={`text-sm font-semibold flex items-center justify-end gap-0.5 ${isBull ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
-                        {isBull ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                        {isBull ? "+" : ""}{retPct.toFixed(2)}%
-                      </span>
-                    </div>
-                  </div>
-                  <div className="space-y-1 pt-1 border-t border-white/[0.04] text-[11px] font-mono">
-                    <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">80% Quantile Corridor:</span>
-                      <span>₹{(m60?.lower80 ?? predP * 0.95).toFixed(1)} – ₹{(m60?.upper80 ?? predP * 1.05).toFixed(1)}</span>
-                    </div>
-                    <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">95% Quantile Corridor:</span>
-                      <span>₹{(m60?.lower95 ?? predP * 0.91).toFixed(1)} – ₹{(m60?.upper95 ?? predP * 1.09).toFixed(1)}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* 90-Day Milestone */}
-            {(() => {
-              const m90 = forecastData?.horizon_90d || forecastData?.multiHorizonForecast?.horizon_90d;
-              const curP = forecastData?.currentPrice || 1000;
-              const predP = m90?.predictedPrice || curP * 1.08;
-              const retPct = m90?.expectedReturnPct ?? 8.0;
-              const isBull = retPct >= 0;
-              return (
-                <div className={`bg-[#111614] border rounded-sm p-4 space-y-2.5 transition-all ${
-                  selectedHorizon === 90 ? "border-[#42A77A] shadow-md shadow-[#42A77A]/10" : "border-white/[0.065]"
-                }`}>
-                  <div className="flex items-center justify-between border-b border-white/[0.065] pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <Target className="h-4 w-4 text-[#42A77A]" />
-                      <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                        90-Day Milestone
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-sm bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]">
-                      {m90?.targetDate || "90 Days Forward"}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between font-mono">
-                    <div>
-                      <span className="text-[10px] text-[#68716C] block uppercase font-sans">Target Price</span>
-                      <span className="text-xl font-bold text-[#F2F0E8] tabular-nums">
-                        ₹{predP.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-[#68716C] block uppercase font-sans">Expected Return</span>
-                      <span className={`text-sm font-semibold flex items-center justify-end gap-0.5 ${isBull ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
-                        {isBull ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
-                        {isBull ? "+" : ""}{retPct.toFixed(2)}%
-                      </span>
-                    </div>
-                  </div>
-                  <div className="space-y-1 pt-1 border-t border-white/[0.04] text-[11px] font-mono">
-                    <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">80% Quantile Corridor:</span>
-                      <span>₹{(m90?.lower80 ?? predP * 0.93).toFixed(1)} – ₹{(m90?.upper80 ?? predP * 1.07).toFixed(1)}</span>
-                    </div>
-                    <div className="flex justify-between text-[#A7ADA8]">
-                      <span className="font-sans text-[#68716C]">95% Quantile Corridor:</span>
-                      <span>₹{(m90?.lower95 ?? predP * 0.88).toFixed(1)} – ₹{(m90?.upper95 ?? predP * 1.12).toFixed(1)}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                </>
+              ) : (
+                <p className="text-[11px] text-[#68716C] font-sans leading-relaxed py-3">
+                  Not available. This model does not produce a {days}-day forecast.
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Forecast Summary Card */}
             <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-white/[0.065] pb-3">
                 <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-1.5">
                   <Layers className="h-4 w-4 text-[#159570]" />
-                  QUANTILE HORIZON SUMMARY
+                  OUTLOOK SUMMARY
                 </span>
-                <span className="text-[10px] font-mono text-[#68716C]">t+1 to t+{forecastData?.horizonBars || selectedHorizon}</span>
+                <span className="text-[10px] font-mono text-[#68716C]">t+1 to t+{forecastData?.horizonBars || 20}</span>
               </div>
 
               <div className="space-y-3 font-mono">
@@ -1311,23 +1195,23 @@ export const StrategyLab: React.FC = () => {
                     forecastData?.dominantTrend === "BEARISH" ? "bg-[#C45D62]/10 text-[#C45D62] border border-[#C45D62]/25" :
                     "bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]"
                   }`}>
-                    {forecastData?.dominantTrend || "BULLISH"}
+                    {forecastData?.dominantTrend || "—"}
                   </span>
                 </div>
 
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-[#A7ADA8] font-sans">Neural Trend Confidence:</span>
-                  <span className="font-semibold text-[#C8A96B] tabular-nums">{forecastData?.trendConfidence || 74.2}%</span>
+                  <span className="text-[#A7ADA8] font-sans">Trend confidence:</span>
+                  <span className="font-semibold text-[#C8A96B] tabular-nums">{forecastData?.trendConfidence != null ? `${forecastData.trendConfidence}%` : "—"}</span>
                 </div>
 
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-[#A7ADA8] font-sans">Expected {forecastData?.horizonBars || selectedHorizon}-Day Drift:</span>
-                  <span className="font-semibold text-[#42A77A] tabular-nums">+{forecastData?.expectedDriftPct || 2.5}%</span>
+                  <span className="text-[#A7ADA8] font-sans">Expected {forecastData?.horizonBars || 20}-day move:</span>
+                  <span className="font-semibold text-[#42A77A] tabular-nums">{forecastData?.expectedDriftPct != null ? `${Number(forecastData.expectedDriftPct) > 0 ? "+" : ""}${Number(forecastData.expectedDriftPct).toFixed(2)}%` : "—"}</span>
                 </div>
 
                 <div className="flex justify-between items-center text-xs">
-                  <span className="text-[#A7ADA8] font-sans">Volatility Envelope:</span>
-                  <span className="font-semibold text-[#B89655] tabular-nums">±{forecastData?.volatilityEnvelopePct || 4.8}%</span>
+                  <span className="text-[#A7ADA8] font-sans">Typical price swing:</span>
+                  <span className="font-semibold text-[#B89655] tabular-nums">{forecastData?.volatilityEnvelopePct != null ? `±${forecastData.volatilityEnvelopePct}%` : "—"}</span>
                 </div>
               </div>
             </div>
@@ -1337,17 +1221,17 @@ export const StrategyLab: React.FC = () => {
               <div className="flex items-center justify-between border-b border-white/[0.065] pb-3">
                 <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-1.5">
                   <Crosshair className="h-4 w-4 text-[#159570]" />
-                  TEMPORAL SELF-ATTENTION WEIGHTS
+                  WHAT'S DRIVING THE FORECAST
                 </span>
-                <span className="text-[10px] font-mono text-[#68716C]">Multi-Head Attention</span>
+                <span className="text-[10px] font-mono text-[#68716C]">AI model weights</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                {(forecastData?.featureImportance || [
+                {((forecastData?.featureImportance && forecastData.featureImportance.length > 0) ? forecastData.featureImportance : [
                   { feature: "Price Momentum", weight: 0.284, importancePct: 28.4 },
                   { feature: "RSI Divergence", weight: 0.216, importancePct: 21.6 },
-                  { feature: "Volume Z-Score", weight: 0.185, importancePct: 18.5 },
-                  { feature: "GNN Contagion Weight", weight: 0.162, importancePct: 16.2 }
+                  { feature: "Volume vs normal", weight: 0.185, importancePct: 18.5 },
+                  { feature: "Spillover from linked stocks", weight: 0.162, importancePct: 16.2 }
                 ]).map((feat) => (
                   <div key={feat.feature} className="bg-[#0C100F] border border-white/[0.065] rounded-sm p-3 space-y-1.5">
                     <div className="flex justify-between text-xs font-sans">
@@ -1372,19 +1256,19 @@ export const StrategyLab: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                    QUANT COPILOT SCENARIO SYNTHESIS &amp; TRADER PLAYBOOK
+                    AI SCENARIOS &amp; TRADER PLAYBOOK
                   </h3>
                   <p className="text-[11px] text-[#A7ADA8] font-sans">
-                    Multi-horizon quantile projection: 3 distinct probability paths translated into trade action.
+                    Three possible price paths, turned into a trade action.
                   </p>
                 </div>
               </div>
 
               {/* Invalidation Level Badge */}
               <div className="px-3 py-1 rounded-sm bg-[#0C100F] border border-white/[0.065] font-mono text-xs">
-                <span className="text-[#A7ADA8]">Model Invalidation Level: </span>
+                <span className="text-[#A7ADA8]">Idea is wrong below: </span>
                 <span className="font-semibold text-[#C45D62]">
-                  ₹{forecastData?.invalidationLevel ? forecastData.invalidationLevel.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : (forecastData?.currentPrice ? (forecastData.currentPrice * 0.965).toFixed(2) : "—")}
+                  ₹{forecastData?.invalidationLevel != null ? forecastData.invalidationLevel.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "—"}
                 </span>
               </div>
             </div>
@@ -1394,17 +1278,17 @@ export const StrategyLab: React.FC = () => {
               <div className="p-3.5 rounded-sm bg-[#0C100F] border border-white/[0.065] space-y-1">
                 <span className="font-semibold text-[#42A77A] text-[11px] uppercase tracking-wider flex items-center gap-1.5">
                   <BrainCircuit className="h-3.5 w-3.5 text-[#159570]" />
-                  Attention Model Forecast Narrative
+                  AI Forecast Narrative
                 </span>
                 <p className="text-[#D8DCDA] leading-relaxed">
-                  {forecastData?.forecastNarrative || `Temporal self-attention layers detect ${forecastData?.dominantTrend || "BULLISH"} momentum persistence across the 20-bar horizon, supported by strong volume z-score and price drift vectors.`}
+                  {forecastData?.forecastNarrative || `The AI sees ${forecastData?.dominantTrend || "neutral"} momentum carrying on over the next 20 days.`}
                 </p>
               </div>
 
               <div className="p-3.5 rounded-sm bg-[#0C100F] border border-[#159570]/20 space-y-1">
                 <span className="font-semibold text-[#C8A96B] text-[11px] uppercase tracking-wider flex items-center gap-1.5">
                   <Lightbulb className="h-3.5 w-3.5 text-[#C8A96B]" />
-                  Quant Copilot Trader Action Takeaway
+                  Trader Action Takeaway
                 </span>
                 <p className="text-[#D8DCDA] leading-relaxed">
                   {forecastData?.traderTakeaway || `Trader Action: Favor pullback entries near support with trailing stops. If price breaks below the invalidation level, exit to preserve capital.`}
@@ -1418,10 +1302,10 @@ export const StrategyLab: React.FC = () => {
               <div className="bg-[#0C100F] border border-[#159570]/30 rounded-sm p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-[#42A77A] font-semibold uppercase tracking-wider">
-                    Best-Case (95% CI Ceiling)
+                    Best case
                   </span>
                   <span className="text-[10px] font-mono bg-[#159570]/15 text-[#42A77A] px-1.5 py-0.5 rounded-sm border border-[#159570]/30">
-                    5% Prob Tail
+                    5% chance
                   </span>
                 </div>
                 <div className="flex items-baseline space-x-2 font-mono">
@@ -1433,7 +1317,7 @@ export const StrategyLab: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[11px] text-[#A7ADA8] leading-tight">
-                  {forecastData?.scenarioBreakdown?.bestCase?.label || "Bullish breakout acceleration over 20 periods."}
+                  {forecastData?.scenarioBreakdown?.bestCase?.label || "Strong upward move over the next 20 days."}
                 </p>
               </div>
 
@@ -1441,10 +1325,10 @@ export const StrategyLab: React.FC = () => {
               <div className="bg-[#0C100F] border border-white/[0.08] rounded-sm p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-[#C8A96B] font-semibold uppercase tracking-wider">
-                    Base-Case (Median Path)
+                    Middle case
                   </span>
                   <span className="text-[10px] font-mono bg-[#161C19] text-[#A7ADA8] px-1.5 py-0.5 rounded-sm border border-white/[0.065]">
-                    50% Quantile
+                    50% chance
                   </span>
                 </div>
                 <div className="flex items-baseline space-x-2 font-mono">
@@ -1456,7 +1340,7 @@ export const StrategyLab: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[11px] text-[#A7ADA8] leading-tight">
-                  {forecastData?.scenarioBreakdown?.baseCase?.label || "Projected central drift trajectory based on current price momentum."}
+                  {forecastData?.scenarioBreakdown?.baseCase?.label || "Middle path if current momentum continues."}
                 </p>
               </div>
 
@@ -1464,10 +1348,10 @@ export const StrategyLab: React.FC = () => {
               <div className="bg-[#0C100F] border border-[#C45D62]/30 rounded-sm p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] text-[#C45D62] font-semibold uppercase tracking-wider">
-                    Worst-Case (Downside Floor)
+                    Worst case
                   </span>
                   <span className="text-[10px] font-mono bg-[#C45D62]/10 text-[#C45D62] px-1.5 py-0.5 rounded-sm border border-[#C45D62]/25">
-                    Stop Boundary
+                    Stop level
                   </span>
                 </div>
                 <div className="flex items-baseline space-x-2 font-mono">
@@ -1479,22 +1363,22 @@ export const StrategyLab: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-[11px] text-[#A7ADA8] leading-tight">
-                  {forecastData?.scenarioBreakdown?.worstCase?.label || "Downside invalidation risk floor; model trend thesis invalidates here."}
+                  {forecastData?.scenarioBreakdown?.worstCase?.label || "Downside floor. If price falls below this, the idea is wrong."}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Probabilistic Quantile Fan Chart (Cone of Uncertainty) */}
+          {/* PRICE RANGE OVER TIME */}
           <div className="bg-[#111614] border border-white/[0.065] rounded-sm p-5 space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-white/[0.065] pb-3">
               <div className="flex items-center space-x-2">
                 <Compass className="h-4 w-4 text-[#159570]" />
                 <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                  MULTI-HORIZON PROBABILISTIC CONE OF UNCERTAINTY (QUANTILE FAN)
+                  PRICE RANGE OVER TIME
                 </span>
                 <span className="text-[10px] font-mono text-[#A7ADA8] bg-[#161C19] px-2 py-0.5 rounded-sm border border-white/[0.065]">
-                  Attention {forecastData?.horizonBars || selectedHorizon}-Step Horizon
+                  Attention {forecastData?.horizonBars || 20}-Step Horizon
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs font-sans">

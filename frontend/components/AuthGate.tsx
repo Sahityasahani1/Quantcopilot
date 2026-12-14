@@ -101,8 +101,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <h1 className="text-xl font-semibold text-[#F2F0E8]">QuantCopilot AI</h1>
         <p className="mt-1 text-sm text-[#A7ADA8]">
           {mode === "login"
-            ? "Sign in to the multi-tenant trading workstation."
-            : "Create a paper-trading account and start in seconds."}
+            ? "Sign in to your trading account."
+            : "Create a free paper-trading account and start in seconds."}
         </p>
 
         <div className="mt-6 space-y-4">

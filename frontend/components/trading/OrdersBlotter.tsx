@@ -35,7 +35,7 @@ function statusTone(status: OmsOrder["status"]): string {
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
     return err.status === 401
-      ? "Sign in to view this account's order blotter."
+      ? "Sign in to view this account's order history."
       : err.message;
   }
   if (err instanceof Error) return err.message;
@@ -117,12 +117,12 @@ export const OrdersBlotter: React.FC = () => {
               <ClipboardList className="h-3.5 w-3.5" />
             </div>
             <span className="text-[10px] font-mono text-[#159570] font-semibold tracking-wider uppercase">
-              OMS · RMS · SEBI AUDIT
+              ORDERS · RISK CHECKS · AUDIT
             </span>
           </div>
-          <h2 className="text-xl font-bold tracking-tight uppercase">Order Blotter &amp; Audit Trail</h2>
+          <h2 className="text-xl font-bold tracking-tight uppercase">Order History</h2>
           <p className="text-xs text-[#A7ADA8]">
-            Account-scoped, idempotent order lifecycle with the exact RMS rejection rule for every blocked order.
+            Every order in this account, with the exact rule behind each rejected order.
           </p>
         </div>
 
@@ -144,7 +144,7 @@ export const OrdersBlotter: React.FC = () => {
             ) : (
               <Download className="h-3.5 w-3.5" />
             )}
-            <span>Export Audit CSV</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
@@ -161,7 +161,7 @@ export const OrdersBlotter: React.FC = () => {
         {[
           { label: "TOTAL ORDERS", value: orders.length, tone: "text-[#F2F0E8]" },
           { label: "FILLED", value: counts.filled, tone: "text-[#42A77A]" },
-          { label: "RMS REJECTED", value: counts.rejected, tone: "text-[#C45D62]" },
+          { label: "REJECTED BY RISK", value: counts.rejected, tone: "text-[#C45D62]" },
           { label: "OPEN", value: counts.open, tone: "text-[#B89655]" },
         ].map((card) => (
           <div
@@ -203,7 +203,7 @@ export const OrdersBlotter: React.FC = () => {
               <th className="px-3 py-2.5">Product</th>
               <th className="px-3 py-2.5 text-right">Qty / Filled</th>
               <th className="px-3 py-2.5">Status</th>
-              <th className="px-3 py-2.5">RMS Rule</th>
+              <th className="px-3 py-2.5">Risk rule</th>
               <th className="px-3 py-2.5">Broker Order</th>
             </tr>
           </thead>
@@ -213,7 +213,7 @@ export const OrdersBlotter: React.FC = () => {
                 <td colSpan={9} className="px-4 py-10 text-center text-[#68716C]">
                   {isLoading
                     ? "Loading account orders…"
-                    : "No orders yet. Place a paper order from the F&O desk or deploy a Strategy Lab signal."}
+                    : "No orders yet. Place a paper order from the F&O desk or place a signal from the Strategy Lab."}
                 </td>
               </tr>
             ) : (
@@ -258,7 +258,7 @@ export const OrdersBlotter: React.FC = () => {
       </div>
 
       <p className="text-[10px] font-mono text-[#68716C]">
-        Polls every {POLL_MS / 1000}s · idempotent client_order_id prevents duplicate fills · every rejection is written to the audit trail.
+        Polls every {POLL_MS / 1000}s · a unique order ID prevents duplicate fills · every rejection is recorded.
       </p>
     </div>
   );

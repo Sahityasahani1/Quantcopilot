@@ -204,7 +204,7 @@ export const OptionChain: React.FC<OptionChainProps> = React.memo(({ onSelectCon
           </div>
           {fnoOptionChain?.net_gex !== undefined && (
             <div className="flex items-center space-x-1">
-              <span className="text-[#68716C]">Net GEX:</span>
+              <span className="text-[#68716C]">Net options exposure:</span>
               <span className={`font-semibold ${fnoOptionChain.net_gex >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
                 ₹{(fnoOptionChain.net_gex / 1e7).toFixed(2)}Cr
               </span>

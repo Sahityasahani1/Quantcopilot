@@ -544,7 +544,7 @@ export const LivePortfolioLab: React.FC = () => {
         <div className="flex items-center flex-wrap gap-2 text-xs font-mono">
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
             <Globe className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#F2F0E8] font-medium text-[11px]">FEED: YFINANCE LIVE</span>
+            <span className="text-[#F2F0E8] font-medium text-[11px]">LIVE PRICES</span>
           </div>
 
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
@@ -580,7 +580,7 @@ export const LivePortfolioLab: React.FC = () => {
             onClick={handleExportToCsv}
             disabled={positions.length === 0}
             className="flex items-center space-x-1.5 px-3 py-1.5 rounded-sm bg-[#161C19] hover:bg-[#1B2420] text-[#F2F0E8] border border-white/[0.065] font-sans font-medium text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            title="Export active portfolio positions and live MTM metrics to CSV file"
+            title="Download your positions and current value as a CSV file"
           >
             <Download className="h-3 w-3 text-[#159570]" />
             <span>EXPORT CSV</span>
@@ -599,10 +599,10 @@ export const LivePortfolioLab: React.FC = () => {
             onClick={handleSaveToCustomerAccount}
             disabled={positions.length === 0}
             className="flex items-center space-x-1.5 px-3 py-1.5 rounded-sm bg-[#159570]/15 hover:bg-[#159570]/25 text-[#42A77A] border border-[#159570]/30 font-sans font-medium text-xs transition-colors disabled:opacity-40"
-            title="Save current lab positions to customer database"
+            title="Save these positions to your account"
           >
             <Save className="h-3 w-3" />
-            <span>SAVE TO DB</span>
+            <span>SAVE TO ACCOUNT</span>
           </button>
 
           <button
@@ -1184,7 +1184,7 @@ export const LivePortfolioLab: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <Check className="h-3.5 w-3.5 text-[#159570]" />
                   <span>
-                    Auto-persisted to Local Storage. Live prices query Yahoo Finance API (.NS) with zero mock latency.
+                    Saved automatically on this device. Prices come live from Yahoo Finance.
                   </span>
                 </div>
                 <div className="mt-1 sm:mt-0 text-[#A7ADA8] font-mono tabular-nums">

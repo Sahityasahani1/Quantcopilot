@@ -58,7 +58,7 @@ export const AlphaForecasterView: React.FC = () => {
     setIsLoading(true);
     try {
       const [fcRes, sigRes] = await Promise.all([
-        fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}?horizon=20`),
+        fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}`),
         fetch(`${getApiBaseUrl()}/api/v1/strategy/drl-agent/${encodeURIComponent(symbol)}`)
       ]);
 
@@ -88,24 +88,24 @@ export const AlphaForecasterView: React.FC = () => {
     const drift = forecastData?.expectedDriftPct || 2.4;
 
     return [
-      { id: "alpha_01", name: "Alpha 01: Short-Term Return Reversal (1D)", category: "MOMENTUM", zScore: isBull ? 1.42 : -0.85, weight: 0.082, stance: isBull ? "BULLISH" : "BEARISH", desc: "Ornstein-Uhlenbeck mean-reverting speed vector" },
-      { id: "alpha_02", name: "Alpha 02: Normalized Momentum Drift (20D)", category: "MOMENTUM", zScore: Number((drift * 0.6).toFixed(2)), weight: 0.095, stance: drift >= 0 ? "BULLISH" : "BEARISH", desc: "Exponential moving directional momentum slope" },
-      { id: "alpha_03", name: "Alpha 03: Order Flow Volume Imbalance", category: "MICROSTRUCTURE", zScore: 1.18, weight: 0.078, stance: "BULLISH", desc: "Top 5-level bid-ask depth size skew differential" },
-      { id: "alpha_04", name: "Alpha 04: Volatility Skew Curvature", category: "DERIVATIVES", zScore: -0.65, weight: 0.062, stance: "NEUTRAL", desc: "OTM Put vs OTM Call implied volatility smirk slope" },
-      { id: "alpha_05", name: "Alpha 05: GNN Relational Contagion Spillover", category: "GRAPH_AI", zScore: 0.88, weight: 0.088, stance: "BULLISH", desc: "4-Head GATv2 cross-asset systemic shock propagation" },
-      { id: "alpha_06", name: "Alpha 06: RSI Divergence Vector (14)", category: "TECHNICAL", zScore: 1.34, weight: 0.071, stance: "BULLISH", desc: "Hidden bullish momentum divergence on daily close" },
-      { id: "alpha_07", name: "Alpha 07: Institutional Block Flow Intensity", category: "FLOW", zScore: 1.82, weight: 0.091, stance: "BULLISH", desc: "NSE Large-cap bulk delivery transaction clustering" },
-      { id: "alpha_08", name: "Alpha 08: FinBERT NLP Sentiment Vector", category: "NLP_AI", zScore: 1.25, weight: 0.065, stance: "BULLISH", desc: "SEBI filings & financial media semantic tone polarity" },
-      { id: "alpha_09", name: "Alpha 09: SEBI Policy Regulatory Tailwind", category: "COMPLIANCE", zScore: 0.95, weight: 0.054, stance: "BULLISH", desc: "Circular impact and ASM/GSM clearance index" },
-      { id: "alpha_10", name: "Alpha 10: High-Frequency Micro-Spread", category: "MICROSTRUCTURE", zScore: -0.42, weight: 0.045, stance: "NEUTRAL", desc: "Roll model effective bid-ask spread compression" },
-      { id: "alpha_11", name: "Alpha 11: VWAP Mean Reversion Elasticity", category: "MOMENTUM", zScore: 0.74, weight: 0.058, stance: "BULLISH", desc: "Distance from multi-day institutional volume anchor" },
-      { id: "alpha_12", name: "Alpha 12: Realized Volatility Z-Score", category: "RISK", zScore: -0.92, weight: 0.048, stance: "BULLISH", desc: "Parkinson high-low volatility regime normalization" },
-      { id: "alpha_13", name: "Alpha 13: Gamma Exposure (GEX) Pressure", category: "DERIVATIVES", zScore: 1.62, weight: 0.084, stance: "BULLISH", desc: "Market maker hedging acceleration near active strike" },
-      { id: "alpha_14", name: "Alpha 14: Put-Call Ratio OI Skew", category: "DERIVATIVES", zScore: 1.10, weight: 0.061, stance: "BULLISH", desc: "Put writing concentration vs call resistance wall" },
-      { id: "alpha_15", name: "Alpha 15: Cross-Asset Beta Spillover", category: "GRAPH_AI", zScore: 0.52, weight: 0.051, stance: "NEUTRAL", desc: "Sector benchmark co-movement and eigenvalue shift" },
-      { id: "alpha_16", name: "Alpha 16: Kyle's Lambda Price Impact", category: "MICROSTRUCTURE", zScore: -0.38, weight: 0.042, stance: "BULLISH", desc: "Transient price impact per ₹10M order flow" },
-      { id: "alpha_17", name: "Alpha 17: Multi-Head Attention Drift", category: "DEEP_LEARNING", zScore: 1.55, weight: 0.092, stance: "BULLISH", desc: "Transformer encoder attention across 60 historical bars" },
-      { id: "alpha_18", name: "Alpha 18: Actor-Critic Policy Conviction", category: "DRL", zScore: Number((conf * 2.2 - 0.5).toFixed(2)), weight: 0.098, stance: isBull ? "BULLISH" : "BEARISH", desc: "Sortino-optimized DRL agent softmax conviction value" }
+      { id: "alpha_01", name: "Short-term reversal (1 day)", category: "Trend", zScore: isBull ? 1.42 : -0.85, weight: 0.082, stance: isBull ? "BULLISH" : "BEARISH", desc: "How quickly recent moves tend to snap back" },
+      { id: "alpha_02", name: "20-day price momentum", category: "Trend", zScore: Number((drift * 0.6).toFixed(2)), weight: 0.095, stance: drift >= 0 ? "BULLISH" : "BEARISH", desc: "Direction and strength of the recent trend" },
+      { id: "alpha_03", name: "Buy vs sell order balance", category: "Liquidity", zScore: 1.18, weight: 0.078, stance: "BULLISH", desc: "Extra buying or selling interest across the top 5 price levels" },
+      { id: "alpha_04", name: "Option price skew", category: "Options", zScore: -0.65, weight: 0.062, stance: "NEUTRAL", desc: "Worries priced into puts versus calls" },
+      { id: "alpha_05", name: "Spillover from linked stocks", category: "Linked stocks", zScore: 0.88, weight: 0.088, stance: "BULLISH", desc: "How a big fall in related stocks can pass through" },
+      { id: "alpha_06", name: "RSI divergence (14-day)", category: "Indicators", zScore: 1.34, weight: 0.071, stance: "BULLISH", desc: "Hidden bullish momentum divergence on daily close" },
+      { id: "alpha_07", name: "Big investor buying", category: "Institutional", zScore: 1.82, weight: 0.091, stance: "BULLISH", desc: "Large delivery-based buying by institutions" },
+      { id: "alpha_08", name: "News and filing sentiment", category: "News", zScore: 1.25, weight: 0.065, stance: "BULLISH", desc: "Tone of SEBI filings and financial news" },
+      { id: "alpha_09", name: "Regulatory backdrop", category: "Rules", zScore: 0.95, weight: 0.054, stance: "BULLISH", desc: "Effect of exchange circulars and watchlist status" },
+      { id: "alpha_10", name: "Bid-ask spread", category: "Liquidity", zScore: -0.42, weight: 0.045, stance: "NEUTRAL", desc: "How wide the gap is between buy and sell prices" },
+      { id: "alpha_11", name: "Pull back to average price", category: "Trend", zScore: 0.74, weight: 0.058, stance: "BULLISH", desc: "Distance from the multi-day volume-weighted price" },
+      { id: "alpha_12", name: "Volatility vs normal", category: "Risk", zScore: -0.92, weight: 0.048, stance: "BULLISH", desc: "How calm or choppy trading is compared to usual" },
+      { id: "alpha_13", name: "Options hedging pressure", category: "Options", zScore: 1.62, weight: 0.084, stance: "BULLISH", desc: "Dealer hedging flows near active strikes" },
+      { id: "alpha_14", name: "Put vs call interest", category: "Options", zScore: 1.10, weight: 0.061, stance: "BULLISH", desc: "Puts being written versus calls being held" },
+      { id: "alpha_15", name: "Sector co-movement", category: "Linked stocks", zScore: 0.52, weight: 0.051, stance: "NEUTRAL", desc: "How much it moves with its sector benchmark" },
+      { id: "alpha_16", name: "Price impact of big orders", category: "Liquidity", zScore: -0.38, weight: 0.042, stance: "BULLISH", desc: "How much a large order moves the price" },
+      { id: "alpha_17", name: "AI trend read", category: "AI", zScore: 1.55, weight: 0.092, stance: "BULLISH", desc: "AI attention over the last 60 trading days" },
+      { id: "alpha_18", name: "AI conviction", category: "AI", zScore: Number((conf * 2.2 - 0.5).toFixed(2)), weight: 0.098, stance: isBull ? "BULLISH" : "BEARISH", desc: "How strongly the trading AI believes in its call" }
     ];
   }, [forecastData]);
 
@@ -222,14 +222,14 @@ export const AlphaForecasterView: React.FC = () => {
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-semibold font-sans text-[#F2F0E8] tracking-wide uppercase">
-                  18-ALPHA DEEP LEARNING FORECASTER &amp; QUANTILE CONE
+                  PRICE FORECAST &amp; OUTLOOK RANGE
                 </h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 bg-[#C8A96B]/15 text-[#C8A96B] border border-[#C8A96B]/30 rounded-xs font-semibold">
-                  T-TRANSFORMER + SORTINO DRL
+                  AI FORECAST
                 </span>
               </div>
               <p className="text-xs text-[#A7ADA8] font-sans mt-0.5">
-                Multi-head temporal self-attention across 18 alpha factors with 5-quantile probabilistic price envelopes
+                An AI read of 18 market signals, with a likely price range over the coming days.
               </p>
             </div>
           </div>
@@ -237,7 +237,7 @@ export const AlphaForecasterView: React.FC = () => {
           {/* Selector & Live Ticker Bar */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center space-x-2 bg-[#0C100F] border border-white/[0.065] rounded-xs px-3 py-1.5">
-              <span className="text-[10px] text-[#68716C] uppercase font-sans">TARGET EQUITY:</span>
+              <span className="text-[10px] text-[#68716C] uppercase font-sans">STOCK:</span>
               <select
                 value={selectedSymbol}
                 onChange={(e) => setSelectedSymbol(e.target.value)}
@@ -255,10 +255,10 @@ export const AlphaForecasterView: React.FC = () => {
               onClick={() => fetchAlphaData(selectedSymbol)}
               disabled={isLoading}
               className="flex items-center space-x-1.5 bg-[#161C19] hover:bg-[#1B2420] text-[#A7ADA8] hover:text-[#F2F0E8] border border-white/[0.065] px-2.5 py-1.5 rounded-xs text-xs font-sans transition-all"
-              title="Refresh Neural Inference"
+              title="Refresh forecast"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin text-[#159570]" : ""}`} />
-              <span>Inference</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>
@@ -266,14 +266,14 @@ export const AlphaForecasterView: React.FC = () => {
         {/* Telemetry Strip: CMP, Trend, Confidence, Drift, Kelly */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 font-mono text-xs">
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Spot CMP</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">Current price</div>
             <div className="text-base font-bold text-[#F2F0E8] font-mono-numbers">
               ₹{(forecastData?.currentPrice || 2480).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Dominant Trend</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">Trend</div>
             <div className={`text-sm font-bold flex items-center gap-1 ${
               forecastData?.dominantTrend === "BULLISH" ? "text-[#42A77A]" : "text-[#C45D62]"
             }`}>
@@ -283,28 +283,28 @@ export const AlphaForecasterView: React.FC = () => {
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Model Conviction</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">Confidence</div>
             <div className="text-base font-bold text-[#C8A96B] font-mono-numbers">
               {forecastData?.trendConfidence || 74.2}%
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Expected 20D Drift</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">Expected 20-day move</div>
             <div className="text-base font-bold text-[#42A77A] font-mono-numbers">
               +{(forecastData?.expectedDriftPct || 2.4).toFixed(2)}%
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Invalidation Level</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">Idea is wrong below</div>
             <div className="text-base font-bold text-[#C45D62] font-mono-numbers">
               ₹{(forecastData?.invalidationLevel ? forecastData.invalidationLevel : ((forecastData?.currentPrice || 2480) * 0.965)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
-            <div className="text-[10px] text-[#68716C] uppercase font-sans">Policy Action</div>
+            <div className="text-[10px] text-[#68716C] uppercase font-sans">AI call</div>
             <div className="text-sm font-bold text-[#159570]">
               {drlSignal?.recommendedAction || "ACCUMULATE"}
             </div>
@@ -325,26 +325,26 @@ export const AlphaForecasterView: React.FC = () => {
           <div className="flex items-center space-x-2">
             <Compass className="h-4 w-4 text-[#159570]" />
             <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-              5-QUANTILE PROBABILISTIC CONE OF UNCERTAINTY (t+1 TO t+20 BARS)
+              PRICE RANGE OVER THE NEXT 20 DAYS
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs font-sans">
             <div className="flex items-center gap-1.5">
               <div className="w-2.5 h-2.5 rounded-xs bg-[#159570]/15 border border-[#159570]/30" />
-              <span className="text-[#A7ADA8]">95% Quantile (q0.025 – q0.975)</span>
+              <span className="text-[#A7ADA8]">95% likely range</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="w-2.5 h-2.5 rounded-xs bg-[#159570]/30 border border-[#159570]/50" />
-              <span className="text-[#A7ADA8]">80% Quantile (q0.10 – q0.90)</span>
+              <span className="text-[#A7ADA8]">80% likely range</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="w-3 h-0.5 bg-[#42A77A]" />
-              <span className="text-[#42A77A] font-semibold">Median Expected Path</span>
+              <span className="text-[#42A77A] font-semibold">Most likely path</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="w-3 h-0.5 bg-[#C45D62] border-dashed" />
-              <span className="text-[#C45D62]">Downside Floor</span>
+              <span className="text-[#C45D62]">Worst-case floor</span>
             </div>
           </div>
         </div>
@@ -511,19 +511,19 @@ export const AlphaForecasterView: React.FC = () => {
             <div className="flex items-center space-x-2">
               <Layers className="h-4 w-4 text-[#159570]" />
               <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                18-ALPHA FACTOR EXPOSURE &amp; Z-SCORE TELEMETRY
+                WHAT'S MOVING THIS STOCK
               </span>
             </div>
-            <span className="text-[10px] font-mono text-[#68716C]">Full Factor Spectrum</span>
+            <span className="text-[10px] font-mono text-[#68716C]">All 18 signals</span>
           </div>
 
           <div className="overflow-x-auto max-h-[460px] overflow-y-auto pr-1">
             <table className="w-full text-left text-xs font-mono tabular-nums">
               <thead className="sticky top-0 bg-[#0C100F] border-b border-white/[0.065] text-[10px] text-[#A7ADA8] uppercase font-sans z-10">
                 <tr>
-                  <th className="py-2 px-2.5">Alpha Factor</th>
+                  <th className="py-2 px-2.5">Signal</th>
                   <th className="py-2 px-2">Category</th>
-                  <th className="py-2 px-2 text-right">Z-Score</th>
+                  <th className="py-2 px-2 text-right">Strength</th>
                   <th className="py-2 px-2 text-right">Weight</th>
                   <th className="py-2 px-2 text-center">Stance</th>
                 </tr>
@@ -578,15 +578,15 @@ export const AlphaForecasterView: React.FC = () => {
             <div className="flex items-center justify-between border-b border-white/[0.065] pb-2">
               <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider flex items-center gap-1.5">
                 <Sliders className="h-4 w-4 text-[#159570]" />
-                KELLY SIZING &amp; ALLOCATION SLIDER
+                POSITION SIZE
               </span>
-              <span className="text-[10px] font-mono text-[#C8A96B]">Sortino DRL</span>
+              <span className="text-[10px] font-mono text-[#C8A96B]">AI</span>
             </div>
 
             <div className="space-y-3 font-mono text-xs">
               <div className="flex justify-between items-center">
-                <span className="text-[#68716C] font-sans">Kelly Fraction:</span>
-                <span className="font-semibold text-[#F2F0E8] tabular-nums">{(kellyFraction * 100).toFixed(0)}% (Optimal Half-Kelly)</span>
+                <span className="text-[#68716C] font-sans">Share of suggested size:</span>
+                <span className="font-semibold text-[#F2F0E8] tabular-nums">{(kellyFraction * 100).toFixed(0)}% (recommended)</span>
               </div>
 
               <input
@@ -602,7 +602,7 @@ export const AlphaForecasterView: React.FC = () => {
               <div className="flex justify-between text-[10px] text-[#68716C]">
                 <span>10% (Ultra Safe)</span>
                 <span className="text-[#C8A96B]">50% (Recommended)</span>
-                <span>100% (Full Kelly)</span>
+                <span>100% (full size)</span>
               </div>
 
               <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-2 pt-2">
@@ -611,11 +611,11 @@ export const AlphaForecasterView: React.FC = () => {
                   <span className="font-semibold text-[#F2F0E8]">{Math.round((drlSignal?.recommendedQuantity || 10) * kellyFraction * 2)} units</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#68716C] font-sans">Policy Entropy:</span>
-                  <span className="text-[#42A77A] font-semibold">{drlSignal?.policyEntropy?.toFixed(3) || "0.214"} (Low Noise)</span>
+                  <span className="text-[#68716C] font-sans">Signal uncertainty:</span>
+                  <span className="text-[#42A77A] font-semibold">{drlSignal?.policyEntropy?.toFixed(3) || "0.214"} (clear signal)</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#68716C] font-sans">State Value Q(s):</span>
+                  <span className="text-[#68716C] font-sans">Expected value:</span>
                   <span className="text-[#C8A96B] font-semibold">+{drlSignal?.stateValue?.toFixed(2) || "1.42"}</span>
                 </div>
               </div>
@@ -626,7 +626,7 @@ export const AlphaForecasterView: React.FC = () => {
                 className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] text-xs font-semibold uppercase tracking-wider py-2.5 rounded-xs transition-colors shadow-sm cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>Deploy Signal to Portfolio ({selectedSymbol})</span>
+                <span>Place Order ({selectedSymbol})</span>
               </button>
 
               <button
@@ -652,7 +652,7 @@ export const AlphaForecasterView: React.FC = () => {
             </div>
 
             <p className="text-[#A7ADA8] leading-relaxed">
-              {forecastData?.traderTakeaway || `Actor-Critic network confirms bullish continuation. Favor entering near dynamic support at ₹${(currentPrice * 0.99).toFixed(1)} with stop loss anchored at invalidation level ₹${(currentPrice * 0.965).toFixed(1)}.`}
+              {forecastData?.traderTakeaway || `The AI sees the uptrend continuing. Consider entering near support at ₹${(currentPrice * 0.99).toFixed(1)} with stop loss anchored at invalidation level ₹${(currentPrice * 0.965).toFixed(1)}.`}
             </p>
 
             <div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1">

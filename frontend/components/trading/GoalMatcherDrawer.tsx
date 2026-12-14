@@ -312,7 +312,7 @@ export const GoalMatcherDrawer: React.FC<GoalMatcherDrawerProps> = ({
                     PREDICTED MULTI-SCENARIO TRAJECTORY
                   </span>
                   <span className="text-[10px] text-[#C8A96B] bg-[#161C19] px-2 py-0.5 rounded border border-[#C8A96B]/30 font-mono">
-                    GNN CONTAGION WEIGHTED
+                    SPILLOVER-ADJUSTED
                   </span>
                 </div>
 
@@ -381,7 +381,7 @@ export const GoalMatcherDrawer: React.FC<GoalMatcherDrawerProps> = ({
                   </div>
                   <div className="flex items-center space-x-1.5">
                     <span className="w-2.5 h-1 bg-[#C8A96B] rounded-full" />
-                    <span>GNN Forecast</span>
+                    <span>AI forecast</span>
                   </div>
                   <div className="flex items-center space-x-1.5">
                     <span className="w-2.5 h-1 bg-[#42A77A] rounded-full" />

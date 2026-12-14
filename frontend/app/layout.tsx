@@ -5,8 +5,8 @@ import { Sidebar } from "../components/Sidebar";
 import { AuthGate } from "../components/AuthGate";
 
 export const metadata: Metadata = {
-  title: "QuantCopilot AI - Financial Analytics Workstation & GNN Risk Engine",
-  description: "Integrated real-time quantitative analytics workstation powered by GNN risk engines and FastAPI async gateways."
+  title: "QuantCopilot AI - Trading & Market Analytics",
+  description: "Live Indian market prices, AI price forecasts, portfolio tracking and risk monitoring in one place."
 };
 
 export default function RootLayout({

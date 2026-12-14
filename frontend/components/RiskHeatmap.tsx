@@ -142,7 +142,7 @@ export const RiskHeatmap: React.FC = () => {
     return count;
   }, [gnnRisk.adjacency_matrix, gridCols, edgeThreshold]);
 
-  // Circular Contagion Graph Coordinates Calculation
+  // Stock Link Map Coordinates Calculation
   const circularWidth = 640;
   const circularHeight = 560;
   const circularCX = circularWidth / 2;
@@ -210,28 +210,28 @@ export const RiskHeatmap: React.FC = () => {
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-semibold font-sans text-[#F2F0E8] tracking-wide uppercase">
-                  CAUSALGRAPHX GNN RISK ENGINE MATRIX
+                  MARKET RISK MAP
                 </h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 bg-[#C8A96B]/15 text-[#C8A96B] border border-[#C8A96B]/30 rounded-xs font-semibold">
-                  4-HEAD GATv2
+                  AI
                 </span>
               </div>
               <p className="text-xs text-[#A7ADA8] font-sans mt-0.5">
-                Relational shock diffusion and covariance transmission vectors across Indian NSE equities
+                See how a big fall in one stock can spread to related stocks across the NSE.
               </p>
             </div>
           </div>
 
           <div className="flex items-center space-x-2.5 text-xs font-mono">
             <div className="flex items-center space-x-2 bg-[#161C19] px-3 py-1.5 rounded-xs border border-white/[0.065]">
-              <span className="text-[#68716C] uppercase font-sans">Regime:</span>
+              <span className="text-[#68716C] uppercase font-sans">Model:</span>
               <span className="text-[#42A77A] font-semibold">
-                {gnnRisk.regime_classification}
+                {String(gnnRisk.regime_classification || "").includes("XGAT") ? "AI model" : "Price correlation model"}
               </span>
             </div>
 
             <div className="flex items-center space-x-2 bg-[#161C19] px-3 py-1.5 rounded-xs border border-white/[0.065]">
-              <span className="text-[#68716C] uppercase font-sans">System Risk:</span>
+              <span className="text-[#68716C] uppercase font-sans">Overall risk:</span>
               <span className={`font-semibold font-mono-numbers tabular-nums ${
                 simulationResult 
                   ? "text-[#C45D62]" 
@@ -249,11 +249,11 @@ export const RiskHeatmap: React.FC = () => {
             <div className="flex items-center space-x-2">
               <Sliders className="h-4 w-4 text-[#159570]" />
               <span className="text-xs font-sans font-semibold text-[#F2F0E8] uppercase tracking-wider">
-                INTERACTIVE CONTAGION SHOCK SIMULATOR (WHAT-IF STRESS TESTING)
+                WHAT-IF SHOCK SIMULATOR
               </span>
             </div>
             <span className="text-xs text-[#68716C] font-sans">
-              Trace shock propagation across attention-weighted graph edges
+              See which stocks a big fall would hit, and by how much.
             </span>
           </div>
 
@@ -262,7 +262,7 @@ export const RiskHeatmap: React.FC = () => {
             {/* Select Target Asset to Shock */}
             <div className="space-y-1.5">
               <label className="text-[10px] font-sans font-medium text-[#68716C] uppercase tracking-wider block">
-                1. Target Asset to Shock
+                1. Pick a stock to fall
               </label>
               <select
                 value={selectedShockSymbol}
@@ -280,7 +280,7 @@ export const RiskHeatmap: React.FC = () => {
             {/* Quick Shock Selectors */}
             <div className="space-y-1.5 md:col-span-2">
               <label className="text-[10px] font-sans font-medium text-[#68716C] uppercase tracking-wider block">
-                2. Price Shock Magnitude (%)
+                2. Size of the fall (%)
               </label>
               <div className="flex items-center space-x-2">
                 {[-2.0, -5.0, -8.0, -12.0].map((val) => (
@@ -354,7 +354,7 @@ export const RiskHeatmap: React.FC = () => {
                   <span className="text-xs text-[#68716C]">({simulationResult.latency_ms}ms)</span>
                 </div>
                 <div className="flex items-center space-x-3 text-xs font-mono tabular-nums">
-                  <span className="text-[#68716C]">System Risk:</span>
+                  <span className="text-[#68716C]">Overall risk:</span>
                   <span className="text-[#68716C] line-through">{simulationResult.baseline_system_risk}</span>
                   <span className="font-semibold text-[#C45D62]">&rarr; {simulationResult.post_shock_system_risk}</span>
                   <span className="px-2 py-0.5 rounded-xs text-[10px] font-semibold bg-[#C45D62]/20 text-[#C45D62] border border-[#C45D62]/30">
@@ -409,7 +409,7 @@ export const RiskHeatmap: React.FC = () => {
               }`}
             >
               <Orbit className="h-3.5 w-3.5 text-[#159570]" />
-              <span>Circular Contagion Graph</span>
+              <span>Stock Link Map</span>
             </button>
             <button
               onClick={() => setViewMode("MATRIX")}
@@ -420,7 +420,7 @@ export const RiskHeatmap: React.FC = () => {
               }`}
             >
               <Network className="h-3.5 w-3.5 text-[#A7ADA8]" />
-              <span>Asset Matrix &amp; Vectors</span>
+              <span>Pair Matrix</span>
             </button>
             <button
               onClick={() => setViewMode("SECTORS")}
@@ -431,13 +431,13 @@ export const RiskHeatmap: React.FC = () => {
               }`}
             >
               <Layers className="h-3.5 w-3.5 text-[#A7ADA8]" />
-              <span>Sector Fragility Clusters</span>
+              <span>Sector Risk Groups</span>
             </button>
           </div>
 
           {/* Dynamic Edge Threshold Filter Slider */}
           <div className="flex items-center space-x-2 font-mono">
-            <span className="text-[10px] text-[#68716C] uppercase font-sans">Corr Threshold (&tau;):</span>
+            <span className="text-[10px] text-[#68716C] uppercase font-sans">Link strength:</span>
             <input
               type="range"
               min="0.10"
@@ -464,13 +464,13 @@ export const RiskHeatmap: React.FC = () => {
                   <div className="flex items-center space-x-2">
                     <Compass className="h-4 w-4 text-[#159570]" />
                     <span className="uppercase font-semibold tracking-wider text-[#F2F0E8]">
-                      CROSS-STOCK SYSTEMIC CONTAGION TOPOLOGY
+                      HOW STOCKS ARE LINKED
                     </span>
                   </div>
                   <div className="flex items-center space-x-3 text-xs font-mono">
-                    <span className="text-[#159570] font-semibold">{circularEdges.length} Chords Active</span>
+                    <span className="text-[#159570] font-semibold">{circularEdges.length} connections shown</span>
                     <span className="text-[#68716C]">&bull;</span>
-                    <span className="text-[#A7ADA8]">&tau; &ge; {edgeThreshold.toFixed(2)}</span>
+                    <span className="text-[#A7ADA8]">correlation &ge; {edgeThreshold.toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -536,10 +536,10 @@ export const RiskHeatmap: React.FC = () => {
                         {simulationResult ? simulationResult.post_shock_system_risk : gnnRisk.overall_system_risk}
                       </text>
                       <text y={22} fontSize={8} fill="#42A77A" textAnchor="middle" fontFamily="monospace" fontWeight="600">
-                        {gnnRisk.regime_classification}
+                        {String(gnnRisk.regime_classification || "").includes("XGAT") ? "AI model" : "Price correlation model"}
                       </text>
                       <text y={34} fontSize={7} fill="#68716C" textAnchor="middle" fontFamily="sans-serif">
-                        Damping: 0.82
+                        Shock spread: 0.82
                       </text>
                     </g>
 
@@ -616,13 +616,13 @@ export const RiskHeatmap: React.FC = () => {
                 </div>
 
                 <div className="w-full flex justify-between items-center text-[10px] text-[#68716C] mt-2 border-t border-white/[0.04] pt-2 font-sans px-2">
-                  <span>Click any node to select shock target or inspect transmission weights</span>
+                  <span>Click a stock to test a fall, or inspect its links</span>
                   <div className="flex items-center space-x-3">
                     <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-[#42A77A]" /> Stable Vector
+                      <span className="w-2 h-2 rounded-full bg-[#42A77A]" /> Steady stock
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-[#C45D62]" /> Critical Contagion
+                      <span className="w-2 h-2 rounded-full bg-[#C45D62]" /> High spillover
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="w-2 h-2 rounded-full bg-[#C8A96B]" /> Active Target
@@ -668,11 +668,11 @@ export const RiskHeatmap: React.FC = () => {
                           <span className="text-[#F2F0E8] font-semibold">{node.centrality}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#68716C] font-sans">Contagion Spillover:</span>
+                          <span className="text-[#68716C] font-sans">Spillover to others:</span>
                           <span className="text-[#C8A96B] font-semibold">{node.systemic_contagion_factor}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#68716C] font-sans">GNN Risk Score:</span>
+                          <span className="text-[#68716C] font-sans">Risk score:</span>
                           <span className={`font-semibold ${node.risk_score > 0.35 ? "text-[#C45D62]" : "text-[#42A77A]"}`}>
                             {node.risk_score}
                           </span>
@@ -685,7 +685,7 @@ export const RiskHeatmap: React.FC = () => {
                           className="w-full mt-2 py-2 bg-[#C45D62]/15 hover:bg-[#C45D62]/25 text-[#C45D62] border border-[#C45D62]/30 text-xs font-semibold uppercase rounded-xs transition-colors flex items-center justify-center gap-1.5"
                         >
                           <Zap className="h-3.5 w-3.5" />
-                          <span>Simulate -{Math.abs(shockPercentage)}% Shock on {node.asset_name}</span>
+                          <span>Simulate a -{Math.abs(shockPercentage)}% fall in {node.asset_name}</span>
                         </button>
                       </div>
                     );
@@ -783,11 +783,11 @@ export const RiskHeatmap: React.FC = () => {
                             <span className="text-[#A7ADA8] tabular-nums">{node.centrality}</span>
                           </div>
                           <div className="flex flex-col items-end">
-                            <span className="text-[10px] text-[#68716C] font-sans">Contagion</span>
+                            <span className="text-[10px] text-[#68716C] font-sans">Spillover</span>
                             <span className="text-[#A7ADA8] tabular-nums">{node.systemic_contagion_factor}</span>
                           </div>
                           <div className="flex flex-col items-end">
-                            <span className="text-[10px] text-[#68716C] font-sans">GNN Risk</span>
+                            <span className="text-[10px] text-[#68716C] font-sans">Risk</span>
                             <span className={`font-semibold tabular-nums ${isHigh ? "text-[#C45D62]" : "text-[#42A77A]"}`}>
                               {node.risk_score}
                             </span>
@@ -800,11 +800,11 @@ export const RiskHeatmap: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right: Dynamic Adjacency Correlation Heatmap */}
+              {/* Right: Dynamic Adjacency HOW STOCKS MOVE TOGETHER */}
               <div className="space-y-3">
                 <div className="flex justify-between items-center text-xs font-sans text-[#A7ADA8]">
-                  <span className="uppercase font-semibold tracking-wider">Correlation Heatmap</span>
-                  <span className="text-xs font-mono text-[#159570] font-semibold">{activeEdgeCount} Edges Active</span>
+                  <span className="uppercase font-semibold tracking-wider">HOW STOCKS MOVE TOGETHER</span>
+                  <span className="text-xs font-mono text-[#159570] font-semibold">{activeEdgeCount} connections shown</span>
                 </div>
 
                 <div className="bg-[#0C100F] border border-white/[0.065] rounded-xs p-4 flex flex-col items-center justify-center">
@@ -820,7 +820,7 @@ export const RiskHeatmap: React.FC = () => {
                         return (
                           <div
                             key={`${i}-${j}`}
-                            title={`Correlation Edge (${i}, ${j}): ${val.toFixed(2)}`}
+                            title={`Link (${i}, ${j}): ${val.toFixed(2)}`}
                             style={{
                               backgroundColor: `rgba(21, 149, 112, ${opacity})`
                             }}
@@ -837,7 +837,7 @@ export const RiskHeatmap: React.FC = () => {
                     )}
                   </div>
                   <p className="text-[11px] font-sans text-[#68716C] mt-3 text-center">
-                    Thresholded Backbone ({edgeThreshold.toFixed(2)}+ correlation). Hover cell for pair values.
+                    Strongly linked pairs (correlation {edgeThreshold.toFixed(2)}+). Hover a cell to see the value.
                   </p>
                 </div>
               </div>
@@ -846,8 +846,8 @@ export const RiskHeatmap: React.FC = () => {
             /* Sector Vulnerability Fragility View */
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs font-sans text-[#A7ADA8]">
-                <span className="uppercase font-semibold tracking-wider">SECTOR-LEVEL SYSTEMIC RISK &amp; CONTAGION CLUSTERS</span>
-                <span className="text-xs font-mono">{sectorList.length} Sectors Modeled</span>
+                <span className="uppercase font-semibold tracking-wider">SECTOR RISK &amp; SPILLOVER GROUPS</span>
+                <span className="text-xs font-mono">{sectorList.length} sectors tracked</span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -871,7 +871,7 @@ export const RiskHeatmap: React.FC = () => {
 
                     <div className="space-y-1.5 font-mono">
                       <div className="flex justify-between text-[#A7ADA8] text-xs">
-                        <span className="font-sans text-[#68716C]">Avg Contagion Score:</span>
+                        <span className="font-sans text-[#68716C]">Avg spillover score:</span>
                         <span className="font-semibold tabular-nums text-[#F2F0E8]">{sec.avg_risk}</span>
                       </div>
                       {/* Visual Risk Progress Bar */}
@@ -926,7 +926,7 @@ export const RiskHeatmap: React.FC = () => {
                 <div className="text-base font-semibold text-[#F2F0E8] mt-1">{inspectedNode.centrality}</div>
               </div>
               <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-2.5 text-center">
-                <div className="text-[10px] text-[#68716C] uppercase font-sans">Contagion Factor</div>
+                <div className="text-[10px] text-[#68716C] uppercase font-sans">Spillover factor</div>
                 <div className="text-base font-semibold text-[#42A77A] mt-1">{inspectedNode.systemic_contagion_factor}</div>
               </div>
             </div>

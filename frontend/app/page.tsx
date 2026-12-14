@@ -159,24 +159,24 @@ export default function Home() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/[0.065] pb-4">
         <div>
           <div className="text-[10px] font-mono text-[#159570] font-semibold tracking-wider uppercase mb-1">
-            CUSTOMER PORTFOLIO &amp; RISK DESK
+            YOUR PORTFOLIO
           </div>
           <h2 className="text-xl md:text-2xl font-bold font-sans tracking-tight text-[#F2F0E8]">
-            QUANTITATIVE TERMINAL OVERVIEW
+            OVERVIEW
           </h2>
           <p className="text-xs text-[#A7ADA8] font-sans mt-0.5">
-            Real-time portfolio delta, GNN contagion vectors, and live Yahoo Finance mark-to-market engine.
+            Your holdings with live prices, today's move and overall market risk in one place.
           </p>
         </div>
 
         <div className="flex items-center space-x-2.5 text-xs font-mono">
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
             <Zap className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#A7ADA8] font-medium text-[11px]">FEED: YAHOO FINANCE LIVE</span>
+            <span className="text-[#A7ADA8] font-medium text-[11px]">PRICES: LIVE</span>
           </div>
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
             <ShieldCheck className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#A7ADA8] font-medium text-[11px]">CUSTOM DB: CONNECTED</span>
+            <span className="text-[#A7ADA8] font-medium text-[11px]">ACCOUNT: CONNECTED</span>
           </div>
         </div>
       </div>
@@ -199,7 +199,7 @@ export default function Home() {
                   {currentCustomer ? currentCustomer.name : "Sahitya Sharma"}
                 </span>
                 <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#161C19] text-[#C8A96B] border border-white/[0.065]">
-                  {currentCustomer ? currentCustomer.account_tier : "PRO_QUANT"}
+                  {currentCustomer ? (currentCustomer.account_tier === "PRO_QUANT" ? "PRO" : currentCustomer.account_tier) : "PRO"}
                 </span>
                 <span className="text-[10px] text-[#68716C] font-mono hidden sm:inline">
                   ID: {currentCustomer ? currentCustomer.customer_id : "cust_sahitya"}
@@ -219,7 +219,7 @@ export default function Home() {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#159570] opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#159570]"></span>
               </span>
-              <span>YF LIVE FEED</span>
+              <span>LIVE PRICES</span>
               {lastLiveSyncTime && (
                 <span className="text-[#A7ADA8] text-[10px] hidden sm:inline">({lastLiveSyncTime})</span>
               )}
@@ -249,7 +249,7 @@ export default function Home() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.065] pb-3">
           <div>
             <h3 className="text-sm font-semibold font-sans text-[#F2F0E8] tracking-tight flex items-center space-x-2">
-              <span>CUSTOMER PORTFOLIO POSITIONS &amp; LEVERAGE</span>
+              <span>YOUR POSITIONS &amp; LEVERAGE</span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-sm bg-[#161C19] text-[#A7ADA8] border border-white/[0.065]">
                 {portfolio.positions.length} ACTIVE
               </span>
@@ -299,7 +299,7 @@ export default function Home() {
                 <th className="py-2.5 px-3 font-semibold">Side</th>
                 <th className="py-2.5 px-3 text-right font-semibold">Quantity</th>
                 <th className="py-2.5 px-3 text-right font-semibold">Entry Price</th>
-                <th className="py-2.5 px-3 text-right font-semibold">Mark Price (YF)</th>
+                <th className="py-2.5 px-3 text-right font-semibold">Current price</th>
                 <th className="py-2.5 px-3 text-right font-semibold">Leverage</th>
                 <th className="py-2.5 px-4 text-right font-semibold">Unrealized P&amp;L</th>
                 <th className="py-2.5 px-3 text-center w-10"></th>

@@ -44,18 +44,18 @@ export const Sidebar: React.FC = () => {
 
   const navSections: NavSection[] = [
     {
-      title: "MARKETS & EXECUTION",
+      title: "MARKETS & TRADING",
       items: [
         { 
           id: "dashboard", 
-          label: "Overview Dashboard", 
+          label: "Home Overview", 
           icon: <LayoutDashboard className="h-4 w-4" /> 
         },
         { 
           id: "equity_terminal", 
-          label: "Equity Terminal (Synced)", 
+          label: "Stock Charts", 
           icon: <CandlestickChart className="h-4 w-4 text-[#159570]" />,
-          badge: "SYNC",
+          badge: "LIVE",
           badgeVariant: "emerald"
         },
         { 
@@ -65,79 +65,77 @@ export const Sidebar: React.FC = () => {
         },
         { 
           id: "watchlist", 
-          label: "Live Watchlist & L2 Depth", 
+          label: "Watchlist & Prices", 
           icon: <Target className="h-4 w-4" />,
-          badge: "CMP",
+          badge: "LIVE",
           badgeVariant: "emerald"
         },
         { 
           id: "nse_market", 
-          label: "Indian Market (NSE)", 
+          label: "Market Overview", 
           icon: <TrendingUp className="h-4 w-4" /> 
         }
       ]
     },
     {
-      title: "QUANT INTELLIGENCE",
+      title: "AI INSIGHTS",
       items: [
         { 
           id: "strategy", 
-          label: "Strategy Lab (Sortino DRL)", 
+          label: "Strategy Lab", 
           icon: <Binary className="h-4 w-4" />,
-          badge: "DRL",
+          badge: "AI",
           badgeVariant: "gold"
         },
         { 
           id: "alpha_forecaster", 
-          label: "18-Alpha Forecaster", 
+          label: "Price Forecaster", 
           icon: <BrainCircuit className="h-4 w-4" />,
-          badge: "18-α",
+          badge: "AI",
           badgeVariant: "gold"
         },
         { 
           id: "ai_audit", 
-          label: "AI Universe Audit", 
+          label: "Stock Screener", 
           icon: <Sparkles className="h-4 w-4" /> 
         }
       ]
     },
     {
-      title: "RISK & COMPLIANCE",
+      title: "RISK & SAFETY",
       items: [
         { 
           id: "gnn_risk", 
-          label: "CausalGraphX GNN Engine", 
+          label: "Market Risk Map", 
           icon: <Network className="h-4 w-4" />,
-          badge: "PyTorch",
+          badge: "AI",
           badgeVariant: "emerald"
         },
         { 
           id: "sebi_surveillance", 
-          label: "SEBI Surveillance (ASM/GSM)", 
+          label: "Regulatory Alerts", 
           icon: <ShieldCheck className="h-4 w-4" /> 
         },
         { 
           id: "portfolio_lab", 
-          label: "Live Portfolio Lab", 
+          label: "Portfolio Simulator", 
           icon: <FlaskConical className="h-4 w-4" />,
-          badge: "LIVE YF",
+          badge: "LIVE",
           badgeVariant: "cyan"
         },
         { 
           id: "orders", 
-          label: "Order Blotter & Audit", 
-          icon: <ClipboardList className="h-4 w-4" />,
-          badge: "OMS",
-          badgeVariant: "slate"
+          label: "Order History", 
+          icon: <ClipboardList className="h-4 w-4" /> 
         }
       ]
     },
     {
-      title: "WORKSTATION",
+      title: "SETTINGS",
       items: [
         { 
           id: "settings", 
-          label: "Workstation Settings", 
+          label: "Preferences & Limits", 
           icon: <Settings className="h-4 w-4" /> 
         }
       ]
@@ -247,7 +245,7 @@ export const Sidebar: React.FC = () => {
           {!isCollapsed && (
             <div className="flex items-center space-x-2 text-[10px] font-mono text-[#68716C]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#159570]" />
-              <span>TERMINAL v2.4</span>
+              <span>QuantCopilot v2.4</span>
             </div>
           )}
           {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}

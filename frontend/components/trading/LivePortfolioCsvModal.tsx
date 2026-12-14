@@ -420,7 +420,7 @@ export const LivePortfolioCsvModal: React.FC<LivePortfolioCsvModalProps> = ({
                   <span className="text-xs text-[#68716C]">&bull;</span>
                   <span className="text-xs font-mono font-semibold text-[#C45D62]">{summary.shortCount} SHORT</span>
                 </div>
-                <span className="text-[10px] text-[#A7ADA8] block">Ready for MTM execution</span>
+                <span className="text-[10px] text-[#A7ADA8] block">Ready to import</span>
               </div>
             </div>
           )}

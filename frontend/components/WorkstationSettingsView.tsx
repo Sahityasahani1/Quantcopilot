@@ -125,14 +125,14 @@ export const WorkstationSettingsView: React.FC = () => {
               <Settings className="h-3.5 w-3.5" />
             </div>
             <span className="text-[10px] font-mono text-[#159570] font-semibold tracking-wider uppercase">
-              SYSTEM &amp; CONFIGURATION
+              SETTINGS
             </span>
           </div>
           <h2 className="text-xl font-bold tracking-tight text-[#F2F0E8] uppercase font-sans">
-            WORKSTATION SETTINGS &amp; SYSTEM PREFERENCES
+            PREFERENCES &amp; LIMITS
           </h2>
           <p className="text-xs text-[#A7ADA8] font-sans">
-            Account risk limits are persisted through the OMS/RMS API. AI/NLP display preferences are session-local.
+            Risk limits are saved to your account. Display preferences apply to this session only.
           </p>
         </div>
 
@@ -143,7 +143,7 @@ export const WorkstationSettingsView: React.FC = () => {
             className="flex items-center space-x-2 bg-[#C45D62] hover:bg-[#A84B50] disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium px-3.5 py-2 rounded-sm text-xs font-sans transition-colors shadow-sm"
           >
             <ShieldAlert className="h-3.5 w-3.5" />
-            <span>{tradingHalted ? "Trading Halted" : "Emergency Kill Switch"}</span>
+            <span>{tradingHalted ? "Trading Halted" : "Stop All Trading"}</span>
           </button>
           <button
             onClick={handleSave}
@@ -160,7 +160,7 @@ export const WorkstationSettingsView: React.FC = () => {
         <div className="bg-[#C45D62]/10 border border-[#C45D62]/30 rounded-sm p-3 text-xs text-[#E8A0A4] flex items-start space-x-2 font-sans">
           <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0 text-[#C45D62]" />
           <span>
-            Trading is halted for this account. Every new risk-increasing order is rejected by the pre-trade RMS.
+            Trading is halted for this account. Every new order that adds risk is rejected before it reaches the market.
             {killResult ? ` ${killResult.cancelled_orders} open order(s) cancelled in ${killResult.elapsed_ms.toFixed(2)} ms.` : ""}
           </span>
         </div>
@@ -176,7 +176,7 @@ export const WorkstationSettingsView: React.FC = () => {
       {isSaved && (
         <div className="bg-[#159570]/10 border border-[#159570]/30 rounded-sm p-3 text-xs text-[#42A77A] flex items-center space-x-2 font-sans">
           <CheckCircle2 className="h-4 w-4 text-[#42A77A]" />
-          <span>Account risk limits saved and enforced by the OMS/RMS.</span>
+          <span>Risk limits are saved and checked on every order.</span>
         </div>
       )}
 
@@ -194,14 +194,14 @@ export const WorkstationSettingsView: React.FC = () => {
           <div className="flex items-center space-x-2 border-b border-white/[0.065] pb-3">
             <ShieldCheck className="h-4 w-4 text-[#159570]" />
             <h3 className="text-xs font-semibold text-[#F2F0E8] uppercase tracking-wider font-sans">
-              Portfolio Risk &amp; GNN Limits
+              Portfolio Risk Limits
             </h3>
           </div>
 
           <div className="space-y-3.5 text-xs">
             <div>
               <div className="flex justify-between mb-1.5 font-sans">
-                <span className="text-[#A7ADA8] font-medium">Max 99% VaR Limit (% of Portfolio):</span>
+                <span className="text-[#A7ADA8] font-medium">Max loss limit (% of portfolio):</span>
                 <span className="text-[#F2F0E8] font-mono font-bold tabular-nums">{varThreshold}%</span>
               </div>
               <input
@@ -218,7 +218,7 @@ export const WorkstationSettingsView: React.FC = () => {
 
             <div>
               <label className="text-[#A7ADA8] font-medium block mb-1.5 font-sans">
-                GNN Contagion Vector Sensitivity:
+                Market spillover sensitivity:
               </label>
               <select
                 value={gnnSensitivity}
@@ -227,8 +227,8 @@ export const WorkstationSettingsView: React.FC = () => {
                 className="w-full bg-[#0C100F] border border-white/[0.065] rounded-sm p-2 text-[#F2F0E8] focus:outline-none focus:border-[#159570] font-sans text-xs"
               >
                 <option value="AGGRESSIVE" className="bg-[#161C19]">Permissive (Aggressive capital usage)</option>
-                <option value="BALANCED" className="bg-[#161C19]">Balanced (Standard NSE beta tracking)</option>
-                <option value="CONSERVATIVE" className="bg-[#161C19]">Strict (Zero-tolerance contagion shocks)</option>
+                <option value="BALANCED" className="bg-[#161C19]">Balanced (normal NSE behaviour)</option>
+                <option value="CONSERVATIVE" className="bg-[#161C19]">Strict (avoid spillover shocks)</option>
               </select>
             </div>
 
@@ -294,7 +294,7 @@ export const WorkstationSettingsView: React.FC = () => {
           <div className="flex items-center space-x-2 border-b border-white/[0.065] pb-3">
             <Cpu className="h-4 w-4 text-[#159570]" />
             <h3 className="text-xs font-semibold text-[#F2F0E8] uppercase tracking-wider font-sans">
-              AI Neural Predictor &amp; NLP
+              AI Forecast &amp; News
             </h3>
           </div>
 
@@ -309,14 +309,14 @@ export const WorkstationSettingsView: React.FC = () => {
                 className="w-full bg-[#0C100F] border border-white/[0.065] rounded-sm p-2 text-[#F2F0E8] focus:outline-none focus:border-[#159570] font-sans text-xs"
               >
                 <option value={7} className="bg-[#161C19]">7 Days (Short-term momentum)</option>
-                <option value={14} className="bg-[#161C19]">14 Days (Standard Quantile Forecast)</option>
-                <option value={30} className="bg-[#161C19]">30 Days (Positional Drift)</option>
+                <option value={14} className="bg-[#161C19]">14 Days (standard outlook)</option>
+                <option value={30} className="bg-[#161C19]">30 Days (positional trend)</option>
               </select>
             </div>
 
             <div>
               <div className="flex justify-between mb-1.5 font-sans">
-                <span className="text-[#A7ADA8] font-medium">FinBERT Sentiment Polarity Cutoff:</span>
+                <span className="text-[#A7ADA8] font-medium">News sentiment cutoff:</span>
                 <span className="text-[#42A77A] font-mono font-bold tabular-nums">&plusmn;{finbertThreshold}</span>
               </div>
               <input
@@ -331,8 +331,8 @@ export const WorkstationSettingsView: React.FC = () => {
             </div>
 
             <div className="p-3 rounded-sm bg-[#0C100F] border border-white/[0.065] text-[11px] text-[#A7ADA8] space-y-1 font-sans">
-              <span className="font-semibold text-[#F2F0E8] block">Spatio-Temporal Transformer Heads:</span>
-              <p>56-feature alpha matrix &bull; CQR quantile envelope (&plusmn;80%/95%) &bull; trailing 260-bar lookback</p>
+              <span className="font-semibold text-[#F2F0E8] block">AI model depth:</span>
+              <p>56 price signals &bull; likely price range (80%/95%) &bull; 260 days of price history</p>
             </div>
           </div>
         </div>
@@ -384,17 +384,17 @@ export const WorkstationSettingsView: React.FC = () => {
 
           <div className="space-y-2 text-xs font-mono">
             <div className="flex justify-between items-center p-2 rounded-sm bg-[#0C100F] border border-white/[0.065]">
-              <span className="text-[#A7ADA8] font-sans text-xs">REST API Gateway:</span>
+              <span className="text-[#A7ADA8] font-sans text-xs">Backend address:</span>
               <span className="text-[#F2F0E8] font-mono truncate max-w-[200px]">{getApiBaseUrl()}</span>
             </div>
 
             <div className="flex justify-between items-center p-2 rounded-sm bg-[#0C100F] border border-white/[0.065]">
-              <span className="text-[#A7ADA8] font-sans text-xs">WebSocket Endpoint:</span>
+              <span className="text-[#A7ADA8] font-sans text-xs">Live data stream:</span>
               <span className="text-[#F2F0E8] font-mono truncate max-w-[200px]">{getWsBaseUrl()}/ws</span>
             </div>
 
             <div className="flex justify-between items-center p-2 rounded-sm bg-[#0C100F] border border-white/[0.065]">
-              <span className="text-[#A7ADA8] font-sans text-xs">Trading System Core:</span>
+              <span className="text-[#A7ADA8] font-sans text-xs">App stack:</span>
               <span className="text-[#F2F0E8] font-sans text-xs font-medium">FastAPI Async + Next.js 16</span>
             </div>
 
@@ -413,14 +413,14 @@ export const WorkstationSettingsView: React.FC = () => {
             <div className="flex items-start justify-between">
               <div className="flex items-center space-x-2 text-[#C45D62]">
                 <ShieldAlert className="h-5 w-5" />
-                <h3 className="text-sm font-semibold uppercase tracking-wider">Emergency Kill Switch</h3>
+                <h3 className="text-sm font-semibold uppercase tracking-wider">Stop All Trading</h3>
               </div>
               <button onClick={() => setShowKillConfirm(false)} className="text-[#A7ADA8] hover:text-[#F2F0E8]">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <p className="mt-3 text-xs text-[#A7ADA8] font-sans">
-              This cancels every open order for this account and sets <span className="font-mono text-[#F2F0E8]">trading_halted = true</span>.
+              This cancels every open order for this account and blocks all new trading for this account.
               New orders will be rejected until a risk administrator re-enables trading.
             </p>
             <div className="mt-5 flex items-center justify-end space-x-2">
@@ -436,7 +436,7 @@ export const WorkstationSettingsView: React.FC = () => {
                 className="flex items-center space-x-2 rounded bg-[#C45D62] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#A84B50] disabled:opacity-60"
               >
                 {killBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{killBusy ? "Halting…" : "Engage Kill Switch"}</span>
+                <span>{killBusy ? "Halting…" : "Yes, stop all trading"}</span>
               </button>
             </div>
           </div>

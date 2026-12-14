@@ -259,7 +259,7 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
             title="Triggers immediate multi-source RSS ingestion from Google News, Moneycontrol, and SEBI"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isSyncingLive ? "animate-spin text-black" : ""}`} />
-            <span>{isSyncingLive ? "Syncing Live RSS..." : "Sync Live News"}</span>
+            <span>{isSyncingLive ? "Syncing news..." : "Sync Live News"}</span>
           </button>
         </div>
       </div>
@@ -269,7 +269,7 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
         <div className="flex-1 flex flex-col items-center justify-center py-20 space-y-3">
           <Cpu className="h-8 w-8 text-emerald-400 animate-spin" />
           <div className="text-sm font-bold text-emerald-200">
-            Running FinBERT NLP, Deep Neural Forecast & SEBI Policy Matrix on {cleanSym}...
+            Reading news, running the AI forecast and checking SEBI policy for {cleanSym}...
           </div>
           <div className="text-xs text-emerald-600">
             Ingesting live market candles, Yahoo Finance corporate releases, and regulatory circulars
@@ -446,7 +446,7 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
                 <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5 mb-3">
                   <div className="flex items-center space-x-2">
                     <Sparkles className="h-4 w-4 text-emerald-400" />
-                    <span className="font-extrabold text-sm text-emerald-100">AI Deep Forecaster & Quantile Trajectory</span>
+                    <span className="font-extrabold text-sm text-emerald-100">AI Price Forecast &amp; Path</span>
                   </div>
                   <div className="flex items-center space-x-2">
                     <span className="text-[11px] text-emerald-500/70">
@@ -486,10 +486,10 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
                     <thead className="bg-black text-[10px] text-emerald-600 uppercase font-bold border-b border-emerald-950">
                       <tr>
                         <th className="py-1.5 px-2.5">Date</th>
-                        <th className="py-1.5 px-2.5">Bearish Floor (-2σ)</th>
-                        <th className="py-1.5 px-2.5">Expected Path</th>
-                        <th className="py-1.5 px-2.5">Bullish Target (+2σ)</th>
-                        <th className="py-1.5 px-2.5">95% Range Band</th>
+                        <th className="py-1.5 px-2.5">Low estimate</th>
+                        <th className="py-1.5 px-2.5">Most likely</th>
+                        <th className="py-1.5 px-2.5">High estimate</th>
+                        <th className="py-1.5 px-2.5">95% likely range</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-emerald-950">
@@ -538,7 +538,7 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
               <div className="flex items-center justify-between border-b border-emerald-950 pb-2.5 mb-3">
                 <div className="flex items-center space-x-2">
                   <FileText className="h-4 w-4 text-emerald-400" />
-                  <span className="font-extrabold text-sm text-emerald-100">FinBERT Financial News & Sentiment</span>
+                  <span className="font-extrabold text-sm text-emerald-100">News &amp; Sentiment</span>
                 </div>
                 <div className="flex items-center space-x-2">
                   <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
@@ -789,7 +789,7 @@ export const AiScanDashboard: React.FC<AiScanDashboardProps> = ({
                     <th className="py-2 px-3">Symbol</th>
                     <th className="py-2 px-3">Company Name</th>
                     <th className="py-2 px-3">Spot Price</th>
-                    <th className="py-2 px-3">FinBERT Sentiment</th>
+                    <th className="py-2 px-3">News tone</th>
                     <th className="py-2 px-3">14D AI Target</th>
                     <th className="py-2 px-3">Projected Return</th>
                     <th className="py-2 px-3">Policy Risk Level</th>

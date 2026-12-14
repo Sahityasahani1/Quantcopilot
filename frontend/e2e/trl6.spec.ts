@@ -19,7 +19,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 async function ensureAuthenticated(page: Page): Promise<void> {
   await page.goto("/");
-  const signInCopy = page.getByText(/Sign in to the multi-tenant trading workstation/i);
+  const signInCopy = page.getByText(/Sign in to your trading account/i);
   const desk = page.getByRole("button", { name: /F&O Trading Desk/i });
   // Wait for either the auth gate or the workstation; an immediate isVisible()
   // races client hydration on a slow CI runner.
@@ -73,7 +73,7 @@ test("registers and renders the trading desk", async ({ page }) => {
   await expect(page.getByText(/F&O MATRIX|OPTION CHAIN|CALL OPTIONS/i).first()).toBeVisible({ timeout: 30_000 });
 });
 
-test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) => {
+test("loads the Strategy Lab and places a signal order", async ({ page }) => {
   test.setTimeout(180_000);
 
   // The checkpoint usually emits HOLD_WAIT. Pin one actionable PPO stance so the
@@ -118,7 +118,7 @@ test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) 
   });
 
   await page.getByRole("button", { name: /Strategy Lab/i }).click();
-  const deploy = page.getByRole("button", { name: /Deploy Signal to OMS/i });
+  const deploy = page.getByRole("button", { name: /Place Order/i });
   await expect(deploy).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("SHORT", { exact: true }).first()).toBeVisible({
     timeout: 30_000,
@@ -128,7 +128,7 @@ test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) 
   await deploy.click();
   // A market-hours rejection is legitimate evidence: the request reached RMS.
   await expect(
-    page.getByText(/OMS filled|Pre-trade risk|Cash market|KILL_SWITCH|HEDGE signals require/i).first(),
+    page.getByText(/Order filled|Pre-trade risk|Cash market|KILL_SWITCH|HEDGE signals require/i).first(),
   ).toBeVisible({ timeout: 30_000 });
 
   expect(orderPayload).not.toBeNull();
@@ -138,17 +138,17 @@ test("loads the Strategy Lab and deploys a signal to the OMS", async ({ page }) 
 });
 
 test("exports the account audit trail as CSV", async ({ page }) => {
-  await page.getByRole("button", { name: /Order Blotter & Audit/i }).click();
-  await expect(page.getByText(/Order Blotter & Audit Trail/i)).toBeVisible();
+  await page.getByRole("button", { name: /Order History/i }).click();
+  await expect(page.getByRole("heading", { name: /Order History/i })).toBeVisible();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: /Export Audit CSV/i }).click();
+  await page.getByRole("button", { name: /Export CSV/i }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/sebi-audit-.*\.csv$/);
 });
 
 test("persists risk limits and enforces the kill switch", async ({ page }) => {
-  await page.getByRole("button", { name: /Workstation Settings/i }).click();
-  await expect(page.getByText(/WORKSTATION SETTINGS/i).first()).toBeVisible();
+  await page.getByRole("button", { name: /Preferences & Limits/i }).click();
+  await expect(page.getByText(/PREFERENCES & LIMITS/i).first()).toBeVisible();
 
   const notional = page.getByLabel(/Max Order Notional/i);
   await notional.fill("250000");
@@ -156,11 +156,11 @@ test("persists risk limits and enforces the kill switch", async ({ page }) => {
   await expect(page.getByText(/Saved Successfully/i)).toBeVisible({ timeout: 15_000 });
 
   await page.reload();
-  await page.getByRole("button", { name: /Workstation Settings/i }).click();
+  await page.getByRole("button", { name: /Preferences & Limits/i }).click();
   await expect(page.getByLabel(/Max Order Notional/i)).toHaveValue("250000", { timeout: 15_000 });
 
-  await page.getByRole("button", { name: /Emergency Kill Switch/i }).first().click();
-  await page.getByRole("button", { name: /Engage Kill Switch/i }).click();
+  await page.getByRole("button", { name: /Stop All Trading/i }).first().click();
+  await page.getByRole("button", { name: /Yes, stop all trading/i }).click();
   await expect(page.getByText(/Trading is halted for this account/i)).toBeVisible({ timeout: 15_000 });
 
   const token = await accessToken(page);

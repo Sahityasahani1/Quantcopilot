@@ -26,7 +26,7 @@ interface PaletteItem {
   id: string;
   title: string;
   subtitle: string;
-  category: "DESKS" | "ACTIONS" | "TICKERS";
+  category: "SCREENS" | "ACTIONS" | "STOCKS";
   icon: React.ReactNode;
   action: () => void;
 }
@@ -63,8 +63,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     {
       id: "desk_fno",
       title: "F&O Trading Desk",
-      subtitle: "Switch to derivatives terminal and order book",
-      category: "DESKS",
+      subtitle: "Options and futures trading, live prices and orders",
+      category: "SCREENS",
       icon: <CandlestickChart className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("fno_terminal");
@@ -73,9 +73,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_alpha_forecaster",
-      title: "18-Alpha Deep Learning Forecaster",
-      subtitle: "Multi-factor temporal attention & 5-quantile cones",
-      category: "DESKS",
+      title: "Price Forecaster",
+      subtitle: "AI price path with a low-to-high range",
+      category: "SCREENS",
       icon: <BrainCircuit className="h-4 w-4 text-[#C8A96B]" />,
       action: () => {
         setActiveTab("alpha_forecaster");
@@ -84,9 +84,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_sebi_surveillance",
-      title: "SEBI Regulatory Surveillance Shield",
-      subtitle: "ASM Stage I/II, GSM Stage I/II, T2T & price circuit limits",
-      category: "DESKS",
+      title: "Regulatory Alerts",
+      subtitle: "Stocks under extra exchange surveillance or price limits",
+      category: "SCREENS",
       icon: <ShieldAlert className="h-4 w-4 text-[#C45D62]" />,
       action: () => {
         setActiveTab("sebi_surveillance");
@@ -95,9 +95,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_watchlist",
-      title: "Live Watchlist & Predictive Audit",
-      subtitle: "Real-time CMP tracking and 14-day AI forecast cones",
-      category: "DESKS",
+      title: "Watchlist & Prices",
+      subtitle: "Live prices with a 14-day AI outlook",
+      category: "SCREENS",
       icon: <Target className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("watchlist");
@@ -106,9 +106,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_dashboard",
-      title: "Overview Dashboard",
-      subtitle: "Executive overview of portfolio delta & systemic risk",
-      category: "DESKS",
+      title: "Home Overview",
+      subtitle: "Your holdings, exposure and overall market risk",
+      category: "SCREENS",
       icon: <LayoutDashboard className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("dashboard");
@@ -117,9 +117,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_nse",
-      title: "Indian Market (NSE)",
-      subtitle: "NSE equity feed, benchmarks, and market depth",
-      category: "DESKS",
+      title: "Market Overview",
+      subtitle: "Indices, top movers and market breadth",
+      category: "SCREENS",
       icon: <TrendingUp className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("nse_market");
@@ -128,9 +128,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_portfolio_lab",
-      title: "Live Portfolio Lab",
-      subtitle: "Dynamic Yahoo Finance sandbox and MTM valuation",
-      category: "DESKS",
+      title: "Portfolio Simulator",
+      subtitle: "Try trades with live prices, no real money",
+      category: "SCREENS",
       icon: <FlaskConical className="h-4 w-4 text-[#C8A96B]" />,
       action: () => {
         setActiveTab("portfolio_lab");
@@ -139,9 +139,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_ai_audit",
-      title: "AI Stock & Index Audit",
-      subtitle: "Multi-factor audit, predictions, and policy intelligence",
-      category: "DESKS",
+      title: "Stock Screener",
+      subtitle: "Screen stocks by strength, trend and risk",
+      category: "SCREENS",
       icon: <Sparkles className="h-4 w-4 text-[#C8A96B]" />,
       action: () => {
         setActiveTab("ai_audit");
@@ -150,9 +150,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_gnn_risk",
-      title: "GNN Risk Engine",
-      subtitle: "Graph contagion matrix and what-if shock stress testing",
-      category: "DESKS",
+      title: "Market Risk Map",
+      subtitle: "See how a shock in one stock spreads to others",
+      category: "SCREENS",
       icon: <Network className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("gnn_risk");
@@ -162,8 +162,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     {
       id: "desk_strategy",
       title: "Strategy Lab",
-      subtitle: "DRL agent backtesting and quantile fan charts",
-      category: "DESKS",
+      subtitle: "Test trading rules and see possible outcomes",
+      category: "SCREENS",
       icon: <FlaskConical className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setActiveTab("strategy");
@@ -172,9 +172,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     {
       id: "desk_settings",
-      title: "Workstation Settings",
-      subtitle: "API endpoints, VaR limits, and engine configuration",
-      category: "DESKS",
+      title: "Preferences & Limits",
+      subtitle: "Data sources, risk limits and app preferences",
+      category: "SCREENS",
       icon: <Settings className="h-4 w-4 text-[#A7ADA8]" />,
       action: () => {
         setActiveTab("settings");
@@ -207,7 +207,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: "sym_nifty",
       title: "NIFTY 50",
       subtitle: "National Stock Exchange Benchmark Index",
-      category: "TICKERS",
+      category: "STOCKS",
       icon: <TrendingUp className="h-4 w-4 text-[#C8A96B]" />,
       action: () => {
         setSelectedFnoSymbol("NIFTY");
@@ -220,7 +220,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: "sym_banknifty",
       title: "BANKNIFTY",
       subtitle: "NSE Banking Sector Benchmark Index",
-      category: "TICKERS",
+      category: "STOCKS",
       icon: <TrendingUp className="h-4 w-4 text-[#C8A96B]" />,
       action: () => {
         setSelectedFnoSymbol("BANKNIFTY");
@@ -233,7 +233,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: "sym_reliance",
       title: "RELIANCE.NS",
       subtitle: "Reliance Industries Ltd - Energy & Digital",
-      category: "TICKERS",
+      category: "STOCKS",
       icon: <TrendingUp className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setSelectedFnoSymbol("RELIANCE");
@@ -246,7 +246,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: "sym_tcs",
       title: "TCS.NS",
       subtitle: "Tata Consultancy Services Ltd - Technology",
-      category: "TICKERS",
+      category: "STOCKS",
       icon: <TrendingUp className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setSelectedFnoSymbol("TCS");
@@ -259,7 +259,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: "sym_hdfc",
       title: "HDFCBANK.NS",
       subtitle: "HDFC Bank Ltd - Banking & Finance",
-      category: "TICKERS",
+      category: "STOCKS",
       icon: <TrendingUp className="h-4 w-4 text-[#42A77A]" />,
       action: () => {
         setSelectedFnoSymbol("HDFCBANK");
@@ -341,7 +341,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
         <div className="max-h-80 overflow-y-auto p-2 space-y-1">
           {filteredItems.length === 0 ? (
             <div className="py-8 text-center text-xs font-sans text-[#68716C]">
-              No matching desks, actions, or tickers found.
+              No matching screens, actions or stocks found.
             </div>
           ) : (
             filteredItems.map((item, idx) => {

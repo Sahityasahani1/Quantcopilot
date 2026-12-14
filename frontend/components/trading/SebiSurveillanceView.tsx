@@ -46,7 +46,7 @@ const SURVEILLANCE_SCRIPS: ScripSurveillanceItem[] = [
     stage: "CIRCUIT_FILTER",
     stageLabel: "Dynamic Band 5%",
     priceBand: "5%",
-    marginRequirement: "Standard VAR+ELM",
+    marginRequirement: "Standard margin (VaR+ELM)",
     surveillanceReason: "Daily Price Limit Filter based on high intra-week momentum drift",
     effectiveDate: "2026-07-28",
     ltp: 74.20,
@@ -68,7 +68,7 @@ const SURVEILLANCE_SCRIPS: ScripSurveillanceItem[] = [
     symbol: "YESBANK",
     name: "Yes Bank Limited",
     stage: "CIRCUIT_FILTER",
-    stageLabel: "Surveillance Watch",
+    stageLabel: "On exchange watchlist",
     priceBand: "10%",
     marginRequirement: "Standard F&O MWPL",
     surveillanceReason: "Market Wide Position Limit (MWPL) threshold monitored near 85%",
@@ -147,20 +147,20 @@ export const SebiSurveillanceView: React.FC = () => {
         <div>
           <div className="text-[10px] font-mono text-[#C8A96B] font-semibold tracking-wider uppercase mb-1 flex items-center gap-1.5">
             <ShieldAlert className="h-3.5 w-3.5" />
-            <span>REGULATORY SURVEILLANCE &amp; MARKET INTEGRITY</span>
+            <span>REGULATORY ALERTS</span>
           </div>
           <h2 className="text-xl md:text-2xl font-bold font-sans tracking-tight text-[#F2F0E8]">
-            SEBI ASM / GSM SURVEILLANCE TRACKER
+            SEBI REGULATORY ALERTS
           </h2>
           <p className="text-xs text-[#A7ADA8] mt-0.5">
-            Real-time regulatory oversight tracking Additional Surveillance Measures (ASM), Graded Surveillance (GSM), and Price Circuit Filters.
+            Exchange rules that restrict trading in volatile stocks: Additional Surveillance Measures (ASM), Graded Surveillance Measures (GSM) and price circuit filters.
           </p>
         </div>
 
         <div className="flex items-center space-x-2 text-xs font-mono">
           <div className="bg-[#111614] border border-white/[0.065] rounded-[3px] px-3 py-1.5 flex items-center space-x-2">
             <Activity className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#A7ADA8]">COMPLIANCE SHIELD:</span>
+            <span className="text-[#A7ADA8]">STATUS:</span>
             <span className="text-[#42A77A] font-semibold">ACTIVE</span>
           </div>
         </div>
@@ -171,27 +171,27 @@ export const SebiSurveillanceView: React.FC = () => {
       {/* ================================================================= */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-[#111614] border border-white/[0.065] rounded-[3px] p-3.5 space-y-1 specular-border font-mono">
-          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">ASM Tracked Scrips</div>
+          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">ASM watch (extra margin)</div>
           <div className="text-xl font-bold text-[#F2F0E8] tabular-nums">18</div>
           <div className="text-[10px] text-[#C8A96B]">Stage I &amp; II Active</div>
         </div>
 
         <div className="bg-[#111614] border border-white/[0.065] rounded-[3px] p-3.5 space-y-1 specular-border font-mono">
-          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">GSM Surveillance</div>
+          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">GSM watch (micro-caps)</div>
           <div className="text-xl font-bold text-[#F2F0E8] tabular-nums">6</div>
           <div className="text-[10px] text-[#68716C]">Micro-Cap Band Filters</div>
         </div>
 
         <div className="bg-[#111614] border border-white/[0.065] rounded-[3px] p-3.5 space-y-1 specular-border font-mono">
-          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">Trade-for-Trade (BE)</div>
+          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">Trade-for-Trade</div>
           <div className="text-xl font-bold text-[#C45D62] tabular-nums">4</div>
           <div className="text-[10px] text-[#C45D62]">Compulsory 100% Cash</div>
         </div>
 
         <div className="bg-[#111614] border border-white/[0.065] rounded-[3px] p-3.5 space-y-1 specular-border font-mono">
-          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">F&amp;O MWPL Restrictions</div>
+          <div className="text-[10px] text-[#A7ADA8] uppercase font-sans font-medium">F&amp;O position limits</div>
           <div className="text-xl font-bold text-[#C8A96B] tabular-nums">2</div>
-          <div className="text-[10px] text-[#A7ADA8]">&gt;85% Ban Threshold</div>
+          <div className="text-[10px] text-[#A7ADA8]">&gt;85% stops new F&amp;O</div>
         </div>
       </div>
 
@@ -243,7 +243,7 @@ export const SebiSurveillanceView: React.FC = () => {
                 <th className="py-2 px-3">Price Band</th>
                 <th className="py-2 px-3">LTP (₹)</th>
                 <th className="py-2 px-3">Margin Requirement</th>
-                <th className="py-2 px-3">Trigger / Surveillance Rationale</th>
+                <th className="py-2 px-3">Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.04]">

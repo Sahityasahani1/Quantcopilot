@@ -274,7 +274,7 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
       <div className="bg-[#0C100F] border border-white/[0.065] rounded-sm p-4 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2">
-            <span className="text-xs text-[#68716C] uppercase tracking-wider font-sans">Live Spot LTP</span>
+            <span className="text-xs text-[#68716C] uppercase tracking-wider font-sans">Live price (LTP)</span>
             <span className="w-1.5 h-1.5 rounded-full bg-[#159570] animate-ping" />
             <span className="text-[10px] text-[#159570] font-sans font-semibold">LIVE NSE TICK</span>
           </div>
@@ -307,7 +307,7 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
             className="flex items-center space-x-1.5 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] text-xs font-sans font-semibold px-3 py-2 rounded-sm transition-colors shadow-sm ml-2"
           >
             <Activity className="h-3.5 w-3.5" />
-            <span>Open in Full F&O Terminal</span>
+            <span>Open in full F&O desk</span>
             <ExternalLink className="h-3 w-3 ml-0.5 opacity-80" />
           </button>
         </div>
@@ -329,7 +329,7 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
         ) : (
           <div className="text-[11px] text-[#68716C] italic font-sans flex items-center gap-1.5">
             <Clock className="h-3 w-3 text-[#159570]" />
-            <span>Hover on candles to inspect historical OHLCV data • Live ticks update current bar automatically</span>
+            <span>Hover on candles to see open, high, low, close and volume • Live ticks update current bar automatically</span>
           </div>
         )}
 
@@ -594,7 +594,7 @@ export const IndianMarketWidget: React.FC = () => {
                 className="py-3 px-3 text-right cursor-pointer hover:text-[#F2F0E8] transition-colors"
               >
                 <div className="flex items-center justify-end space-x-1">
-                  <span>24H CHANGE</span>
+                  <span>DAY CHANGE</span>
                   <ArrowUpDown className="h-3 w-3" />
                 </div>
               </th>
@@ -665,7 +665,7 @@ export const IndianMarketWidget: React.FC = () => {
               <div>
                 <h3 className="text-base font-semibold font-sans text-[#F2F0E8] flex items-center gap-2">
                   <BarChart2 className="h-4 w-4 text-[#159570]" />
-                  <span>1-YEAR HISTORICAL OHLCV &amp; LIVE CHART:</span>
+                  <span>1-YEAR PRICE HISTORY &amp; LIVE CHART:</span>
                   <span className="text-[#42A77A] font-mono font-bold">{selectedHistorySymbol}</span>
                 </h3>
                 <p className="text-xs text-[#A7ADA8] font-sans mt-0.5">
