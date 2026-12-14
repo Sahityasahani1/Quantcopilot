@@ -8,7 +8,7 @@ import sqlite3
 import pandas as pd
 import numpy as np
 from typing import List, Optional, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, Query, HTTPException, Body
+from fastapi import APIRouter, Depends, HTTPException, Body
 
 from app.schemas import (
     DRLAgentSignalResponseSchema,
@@ -212,13 +212,14 @@ async def run_drl_backtest(payload: DRLBacktestRequestSchema = Body(...)):
 
 
 @router.get("/deep-forecast/{symbol}", response_model=DeepForecastResponseSchema)
-async def get_deep_forecast(
-    symbol: str,
-    horizon: int = Query(20, ge=5, le=50, description="Forecast horizon bars")
-):
+async def get_deep_forecast(symbol: str):
     """
-    Generates PyTorch Multi-Horizon Price Forecast with 80% & 95% Quantile Cones and Neural Attention Weights.
-    Uses 18-alpha technical features and 8-head self-attention.
+    Generates the model's 20-trading-day price outlook with 80% and 95% likely
+    ranges and per-signal attention weights.
+
+    The engine is trained for a fixed 20-bar horizon, so no horizon parameter is
+    accepted; asking for 30/60/90 days would silently return the same 20-day
+    numbers, which we do not want to present as a longer forecast.
     """
     clean_sym = symbol.strip().upper()
     df, prices, spot = await asyncio.to_thread(get_symbol_dataframe_and_prices, clean_sym, 100)
