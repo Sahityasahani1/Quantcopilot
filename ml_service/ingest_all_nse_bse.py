@@ -2,6 +2,7 @@
 QuantCopilot AI - High Performance Indian Stock Market (NSE & BSE) Batch Ingestion Pipeline
 """
 
+import argparse
 import os
 import io
 import json
@@ -14,6 +15,16 @@ import pandas as pd
 import requests
 import yfinance as yf
 import asyncpg
+
+# Honour the repo-root .env: local dev Postgres runs on 127.0.0.1:5433 (see run_infra.ps1).
+try:
+    from pathlib import Path as _Path
+
+    from dotenv import load_dotenv as _load_dotenv
+
+    _load_dotenv(_Path(__file__).resolve().parent.parent / ".env", override=False)
+except Exception:  # pragma: no cover - dotenv is optional for these scripts
+    pass
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -59,6 +70,33 @@ CORE_NSE_BSE_UNIVERSE = [
     {"symbol": "BANKNIFTY", "exchange": "NSE", "scrip_code": "26009", "name": "NIFTY Bank Sectoral Index", "sector": "Index"}
 ]
 
+# Liquid NSE 200+ fallback universe (used when NSE_LIST_URL is rate-limited/offline)
+NSE_200_FALLBACK_SYMBOLS = [
+    "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "SBIN", "INFY", "LICI", "ITC", "HINDUNILVR",
+    "LT", "BAJFINANCE", "HCLTECH", "MARUTI", "SUNPHARMA", "ADANIENT", "KOTAKBANK", "TITAN", "ONGC", "TATAMOTORS",
+    "NTPC", "AXISBANK", "ADANIPORTS", "ULTRACEMCO", "POWERGRID", "BAJAJFINSV", "COALINDIA", "WIPRO", "JSWSTEEL", "M&M",
+    "ASIANPAINT", "BEL", "HAL", "SIEMENS", "TRENT", "INDIGO", "DLF", "DMART", "GRASIM", "HINDALCO",
+    "NESTLEIND", "TATASTEEL", "TECHM", "VEDL", "DIVISLAB", "DRREDDY", "CIPLA", "APOLLOHOSP", "EICHERMOT", "HEROMOTOCO",
+    "BAJAJ-AUTO", "TATACONSUM", "TATAPOWER", "BPCL", "IOC", "GAIL", "PFC", "RECLTD", "IRFC", "VBL",
+    "ZOMATO", "JIOFIN", "PIDILITIND", "HAVELLS", "CHOLAFIN", "SHRIRAMFIN", "SBILIFE", "HDFCLIFE", "ICICIPRULI", "ICICIGI",
+    "INDUSINDBK", "BANKBARODA", "PNB", "CANBK", "UNIONBANK", "INDIANB", "FEDERALBNK", "IDFCFIRSTB", "AUBANK", "BANDHANBNK",
+    "GODREJCP", "DABUR", "MARICO", "COLPAL", "BRITANNIA", "UBL", "UNITDSPR", "PGHH", "EMAMILTD", "TATACHEM",
+    "AMBUJACEM", "SHREECEM", "ACC", "DALBHARAT", "JKCEMENT", "RAMCOCEM", "POLYCAB", "KEI", "CGPOWER", "ABB",
+    "BHEL", "CUMMINSIND", "THERMAX", "ASTRAL", "SUPREMEIND", "TIINDIA", "ASHOKLEY", "TVSMOTOR", "BHARATFORG", "MOTHERSON",
+    "BOSCHLTD", "MRF", "BALKRISIND", "EXIDEIND", "SONACOMS", "ESCORTS", "TORNTPHARM", "LUPIN", "AUROPHARMA", "BIOCON",
+    "ALKEM", "GLAND", "LAURUSLABS", "ZYDUSLIFE", "MANKIND", "MAXHEALTH", "FORTIS", "LALPATHLAB", "SYNGENE", "IPCALAB",
+    "LTIM", "PERSISTENT", "COFORGE", "MPHASIS", "LTTS", "TATAELXSI", "KPITTECH", "OFSS", "NAUKRI", "DIXON",
+    "VOLTAS", "BLUESTARCO", "CROMPTON", "WHIRLPOOL", "PAGEIND", "ABFRL", "KALYANKJIL", "BATAINDIA", "RELAXO", "JUBLFOOD",
+    "DEVYANI", "WESTLIFE", "IRCTC", "CONCOR", "GMRINFRA", "INDUSTOWER", "IDEA", "TATACOMM", "HFCL", "SAIL",
+    "JINDALSTEL", "NMDC", "HINDZINC", "NATIONALUM", "APLAPOLLO", "JSL", "OIL", "IGL", "MGL", "GUJGASLTD",
+    "ATGL", "PETRONET", "ADANIGREEN", "ADANIPOWER", "ADANIENSOL", "NHPC", "SJVN", "TORNTPOWER", "JSWENERGY", "CESC",
+    "SUZLON", "INOXWIND", "SOLARINDS", "BDL", "MAZDOCK", "COCHINSHIP", "GRSE", "HUDCO", "NBCC", "RVNL",
+    "IRCON", "RAILTEL", "PIIND", "UPL", "SRF", "NAVINFLUOR", "DEEPAKNTR", "ATUL", "CLEAN", "AARTIIND",
+    "FLUOROCHEM", "MUTHOOTFIN", "MANAPPURAM", "LICHSGFIN", "BAJAJHLDNG", "SBICARD", "HDFCAMC", "NAM-INDIA", "ANGELONE", "CDSL",
+    "MCX", "BSE", "CAMS", "KFINTECH", "NYKAA", "PAYTM", "POLICYBZR", "DELHIVERY", "PRESTIGE", "OBEROIRLTY",
+    "GODREJPROP", "LODHA", "PHOENIXLTD", "BRIGADE", "SOBHA",
+]
+
 
 def fetch_all_nse_listed_symbols() -> List[Dict[str, Any]]:
     """Downloads official master list of active equities from NSE India."""
@@ -86,46 +124,89 @@ def fetch_all_nse_listed_symbols() -> List[Dict[str, Any]]:
     return CORE_NSE_BSE_UNIVERSE
 
 
-def download_single_ticker_ohlcv(symbol: str, exchange: str = "NSE", period: str = "1y") -> Optional[pd.DataFrame]:
-    """Downloads daily historical OHLCV data using Yahoo Finance."""
+def download_single_ticker_ohlcv(
+    symbol: str,
+    exchange: str = "NSE",
+    period: str = "12y",
+    start_date: Optional[str] = "2014-01-01",
+    refresh: bool = False,
+) -> Optional[pd.DataFrame]:
+    """Downloads corporate-action-adjusted daily OHLCV data using Yahoo Finance into {SYM}-EQ.csv."""
     clean_sym = symbol.strip().upper()
     if clean_sym in ["NIFTY 50", "^NSEI"]:
         yf_ticker = "^NSEI"
+        out_name = "NIFTY_50.csv"
     elif clean_sym in ["BANKNIFTY", "^NSEBANK"]:
         yf_ticker = "^NSEBANK"
+        out_name = "BANKNIFTY.csv"
     elif clean_sym in ["SENSEX", "^BSESN"]:
         yf_ticker = "^BSESN"
+        out_name = "SENSEX.csv"
     elif exchange == "BSE":
         yf_ticker = f"{clean_sym}.BO"
+        out_name = f"{clean_sym}-EQ.csv"
     else:
         yf_ticker = f"{clean_sym}.NS"
+        out_name = f"{clean_sym}-EQ.csv"
+
+    csv_path = os.path.join(DATA_CACHE_DIR, out_name)
+    if not refresh and os.path.exists(csv_path):
+        try:
+            existing = pd.read_csv(csv_path)
+            if len(existing) >= 2200 and "Date" in existing.columns and "Close" in existing.columns:
+                return existing
+        except Exception:
+            pass
 
     try:
-        df = yf.download(yf_ticker, period=period, interval="1d", progress=False)
+        if start_date:
+            df = yf.download(yf_ticker, start=start_date, interval="1d", progress=False, auto_adjust=True)
+        else:
+            df = yf.download(yf_ticker, period=period, interval="1d", progress=False, auto_adjust=True)
         if df is not None and not df.empty:
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
-            df.reset_index(inplace=True)
-            df["symbol"] = clean_sym
-            df["exchange"] = exchange
-            
-            # Save to CSV cache
-            csv_path = os.path.join(DATA_CACHE_DIR, f"{exchange}_{clean_sym.replace(' ', '_')}.csv")
-            df.to_csv(csv_path, index=False)
-            return df
+            df = df.reset_index()
+            date_col = "Date" if "Date" in df.columns else df.columns[0]
+            out_df = pd.DataFrame({
+                "Date": pd.to_datetime(df[date_col]).dt.strftime("%Y-%m-%d"),
+                "Open": pd.to_numeric(df["Open"], errors="coerce"),
+                "High": pd.to_numeric(df["High"], errors="coerce"),
+                "Low": pd.to_numeric(df["Low"], errors="coerce"),
+                "Close": pd.to_numeric(df["Close"], errors="coerce"),
+                "Volume": pd.to_numeric(df.get("Volume", 0), errors="coerce").fillna(0).astype("int64"),
+            }).dropna(subset=["Date", "Close"]).drop_duplicates(subset=["Date"], keep="last").sort_values("Date")
+            if len(out_df) >= 300:
+                out_df.to_csv(csv_path, index=False)
+                out_df["symbol"] = clean_sym
+                out_df["exchange"] = exchange
+                return out_df
     except Exception as e:
         logging.warning(f"Error fetching {clean_sym} ({yf_ticker}): {e}")
     return None
 
 
-def batch_ingest_historical_data(universe: List[Dict[str, Any]], max_workers: int = 6, period: str = "1y") -> Dict[str, pd.DataFrame]:
+def batch_ingest_historical_data(
+    universe: List[Dict[str, Any]],
+    max_workers: int = 8,
+    period: str = "12y",
+    start_date: Optional[str] = "2014-01-01",
+    refresh: bool = False,
+) -> Dict[str, pd.DataFrame]:
     """Ingests historical data in parallel across all specified stocks."""
     logging.info(f"Starting batch historical download for {len(universe)} symbols with {max_workers} threads...")
     results = {}
-    
+
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_map = {
-            executor.submit(download_single_ticker_ohlcv, item["symbol"], item.get("exchange", "NSE"), period): item
+            executor.submit(
+                download_single_ticker_ohlcv,
+                item["symbol"],
+                item.get("exchange", "NSE"),
+                period,
+                start_date,
+                refresh,
+            ): item
             for item in universe
         }
         
@@ -224,24 +305,41 @@ async def persist_to_postgres(historical_map: Dict[str, pd.DataFrame], universe:
         await conn.close()
 
 
-def run_complete_ingestion(limit: Optional[int] = None):
-    """Main execution function to discover instruments, ingest history, and persist."""
-    # 1. Fetch Master List
+def run_complete_ingestion(
+    limit: Optional[int] = 220,
+    start_date: Optional[str] = "2014-01-01",
+    max_workers: int = 8,
+    refresh: bool = False,
+):
+    """Main execution function to discover instruments, ingest 2014+ history, and persist."""
+    fallback_items = [{"symbol": s, "exchange": "NSE", "name": s, "sector": "Equities"} for s in NSE_200_FALLBACK_SYMBOLS]
     nse_stocks = fetch_all_nse_listed_symbols()
-    universe = CORE_NSE_BSE_UNIVERSE + [s for s in nse_stocks if s["symbol"] not in [c["symbol"] for c in CORE_NSE_BSE_UNIVERSE]]
-    
+    seen = set()
+    universe: List[Dict[str, Any]] = []
+    for item in CORE_NSE_BSE_UNIVERSE + fallback_items + nse_stocks:
+        sym = str(item["symbol"]).strip().upper()
+        if sym and sym not in seen:
+            seen.add(sym)
+            universe.append(item)
+
     if limit:
         universe = universe[:limit]
-    
+
     logging.info(f"Total Target Universe: {len(universe)} symbols across NSE and BSE.")
-    
-    # 2. Batch Download History
-    hist_data = batch_ingest_historical_data(universe, max_workers=6, period="1y")
-    
-    # 3. Persist to PostgreSQL & Cache
+
+    hist_data = batch_ingest_historical_data(
+        universe, max_workers=max_workers, period="12y", start_date=start_date, refresh=refresh
+    )
     asyncio.run(persist_to_postgres(hist_data, universe))
-    logging.info("Complete NSE & BSE historical ingestion pipeline finished successfully.")
+    logging.info(f"Complete NSE & BSE historical ingestion finished ({len(hist_data)} cached).")
+    return len(hist_data)
 
 
 if __name__ == "__main__":
-    run_complete_ingestion(limit=30)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--limit", type=int, default=220)
+    parser.add_argument("--start", type=str, default="2014-01-01")
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--refresh", action="store_true")
+    args = parser.parse_args()
+    run_complete_ingestion(limit=args.limit, start_date=args.start, max_workers=args.workers, refresh=args.refresh)
