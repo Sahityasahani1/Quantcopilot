@@ -31,7 +31,7 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
   npm run build
   npx playwright test --reporter=list
   ```
-- **Local run:** `.\run.ps1` (Windows) / `./run.sh` (Linux/macOS) or `docker-compose.yml`
+- **Local run:** `.\run.ps1` (Windows; auto-starts `.\run_infra.ps1` for local PostgreSQL on `5433` and Redis on `6379`) / `./run.sh` (Linux/macOS) or `docker-compose.yml`
 
 ---
 
@@ -57,7 +57,7 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `.github/workflows/cd.yml` | Release / deployment workflow. |
 | `docker-compose.yml` | Multi-service stack (PostgreSQL/TimescaleDB, Redis, API gateway, ML worker, frontend, Prometheus/Grafana). |
 | `.env.staging.example`, `backend/.env.example` | Environment templates (`DATABASE_URL`, `REDIS_URL`, `AUTH_REQUIRED`, `DATA_STRICT_MODE`, `SECRET_KEY`, `CORS_ORIGINS`, `ML_WORKER_URL`). |
-| `run.ps1`, `run.sh` | Local startup orchestration scripts. |
+| `run.ps1`, `run_infra.ps1`, `run.sh` | Local startup orchestration scripts (`run_infra.ps1` manages local PostgreSQL 5433 + Redis 6379). |
 | `README.md`, `LICENSE`, `decisions.md`, `flow.md`, `RMMM_Document_QuantCopilot.md` | Project overview, MIT license, architecture decisions, system flow, and risk management doc. |
 | `deploy/k8s/deployments.yaml` | Kubernetes deployment/service manifests. |
 | `deploy/monitoring/prometheus.yml`, `alerts.yml` | Prometheus scrape targets and alerting rules. |

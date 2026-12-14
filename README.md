@@ -71,7 +71,7 @@ Powered by an asynchronous **FastAPI gateway**, **PyTorch Spatio-Temporal Graph 
 ### 8. 🛡️ SEBI Regulatory Guardrails & Surveillance Tracker
 - **Exchange Surveillance Monitoring**: Real-time tracking of NSE/BSE Additional Surveillance Measure (ASM) and Graded Surveillance Measure (GSM) frameworks (`sebi_policy_tracker.py`).
 - **Dynamic Circuit Breaker Bands**: Live checks for 5%, 10%, and 20% price bands to avoid strategy traps and illiquid limit orders.
-- **Institutional Governance**: Comprehensive risk management aligned with our [RMMM Framework](file:///C:/sahityaa/QuantCopilot2/StockSensei--portal-integration/StockSensei--portal-integration/quantcopilot/RMMM_Document_QuantCopilot.md).
+- **Institutional Governance**: Comprehensive risk management aligned with our [RMMM Framework](./RMMM_Document_QuantCopilot.md).
 
 ### 9. ⚡ Institutional Workstation UI & Trading Suite
 - **Global Command Palette (`Cmd+K` / `Ctrl+K`)**: Instant multi-asset search, quick-action routing, and keyboard shortcut execution (`CommandPalette.tsx`).

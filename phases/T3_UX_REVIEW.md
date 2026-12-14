@@ -41,3 +41,5 @@ The forecast table uses `t+N` and “Time Offset” without stating whether step
 5. **P2:** Standardize confidence/backtest terminology and empty-state copy across Strategy Lab panels.
 
 **Journey status:** Portfolio input, signal view, backtest/risk panels, and CQR display were traced in source. Interactive journey completion, responsive rendering, accessibility tree, and browser console checks remain unverified due to unavailable browser host; signal/backtest/forecast/risk data remain unverified due to API timeouts.
+
+**Remediation status (updated):** The P1/P2 UX fixes (explicit loading/error/empty states in `StrategyLab.tsx`, CQR interval/confidence explanations, responsive sidebar/navigation, accessible form labels and icon-only actions, and fixed 20-bar horizon on `/api/v1/strategy/deep-forecast/{symbol}`) have been implemented across `frontend/` and `backend/app/routers/strategy.py`.
