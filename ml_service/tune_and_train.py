@@ -381,6 +381,7 @@ def _train_ppo_gae_agent(
     rng = np.random.default_rng(42)
 
     all_losses: List[float] = []
+    correction_episodes = 0
 
     # Behavior-cloning warm-start from ensemble directional edge so raw actor
     # logits start non-collapsed across BUY_LONG / SELL_SHORT / HOLD_WAIT / HEDGE_REDUCE.
@@ -458,13 +459,35 @@ def _train_ppo_gae_agent(
         w5 = np.maximum(0.25, anchor_q[5][:, 3] - anchor_q[5][:, 1])
 
         max_start = max(1, len(closes) - 360)
-        st = int(rng.integers(0, max_start))
+        # Half of the rollouts deliberately begin in a correction/bear window
+        # when the training history contains one. Use a causal 60-bar return
+        # ending at the episode start; fall back to the weakest decile when a
+        # symbol has no -8% correction. This avoids training PPO mostly on
+        # arbitrary windows from an upward-drifting sample.
+        valid_starts = np.arange(max_start, dtype=np.int64)
+        if len(closes) > 60:
+            trend_60 = np.full(len(closes), np.nan, dtype=np.float64)
+            trend_60[60:] = closes[60:] / np.maximum(closes[:-60], 1e-6) - 1.0
+            start_trend = trend_60[valid_starts]
+            bear_starts = valid_starts[np.isfinite(start_trend) & (start_trend <= -0.08)]
+            if bear_starts.size == 0:
+                finite = np.isfinite(start_trend)
+                if finite.any():
+                    cutoff = float(np.quantile(start_trend[finite], 0.10))
+                    bear_starts = valid_starts[finite & (start_trend <= cutoff)]
+        else:
+            bear_starts = np.array([], dtype=np.int64)
+        use_correction = (ep % 2 == 1) and bear_starts.size > 0
+        st = int(rng.choice(bear_starts) if use_correction else rng.choice(valid_starts))
+        correction_episodes += int(use_correction)
         ed = min(len(closes) - 1, st + 350)
 
         states_b, acts_b, logp_b, cont_acts_b, cont_logp_b, vals_b, rews_b, dones_b = [], [], [], [], [], [], [], []
         pos_w = 0.0
         entry_px = 0.0
         bars_in = 0
+        episode_equity = 1.0
+        episode_peak = 1.0
         ent_coef = 0.06 * max(0.25, 1.0 - ep / max(1, episodes))
 
         agent.eval()
@@ -487,18 +510,29 @@ def _train_ppo_gae_agent(
                 c_lp = c_dist.log_prob(c_act)
 
             a_idx = int(act.item())
+            # Volatility-aware target sizing gives the policy a direct way to
+            # de-risk in stressed states instead of rewarding a fixed 85% bet.
+            vol_scale = float(np.clip(0.025 / max(float(dvols[t]), 0.005), 0.35, 1.0))
+            max_abs_weight = 0.85 * vol_scale
             if a_idx == 0:
-                new_w = 0.85
+                new_w = max_abs_weight
             elif a_idx == 1:
-                new_w = -0.85
+                new_w = -max_abs_weight
             elif a_idx == 3:
                 new_w = 0.0
             else:
-                new_w = pos_w
+                new_w = float(np.clip(pos_w, -max_abs_weight, max_abs_weight))
 
             dw = abs(new_w - pos_w)
             cost = dw * _indian_cost_rate(slippage_bps=4.0, commission_bps=4.0, is_sell=(new_w < pos_w))
-            step_rew = ((new_w * ret_next) - cost) / max(0.008, float(dvols[t]))
+            raw_step_return = (new_w * ret_next) - cost
+            episode_equity *= max(0.01, 1.0 + raw_step_return)
+            episode_peak = max(episode_peak, episode_equity)
+            episode_dd = max(0.0, 1.0 - episode_equity / max(episode_peak, 1e-9))
+            # Asymmetric drawdown shaping is inactive below 15%, then grows
+            # linearly with additional drawdown to teach capital preservation.
+            dd_excess = max(0.0, episode_dd - 0.15)
+            step_rew = raw_step_return / max(0.008, float(dvols[t])) - 4.0 * dd_excess
 
             if (new_w > 0) != (pos_w > 0) or (new_w < 0) != (pos_w < 0):
                 entry_px = closes[t] if abs(new_w) > 1e-6 else 0.0
@@ -542,6 +576,11 @@ def _train_ppo_gae_agent(
             dist = torch.distributions.Categorical(probs=probs)
             new_lp = dist.log_prob(act_t)
             entropy = dist.entropy().mean()
+            # Match the batch-level action mix to a mildly diversified prior.
+            # This penalizes BUY_LONG collapse without requiring uniform actions.
+            mean_probs = probs.mean(dim=0).clamp_min(1e-8)
+            action_prior = torch.tensor([0.38, 0.14, 0.33, 0.15], device=dev, dtype=mean_probs.dtype)
+            action_balance_kl = F.kl_div(mean_probs.log(), action_prior, reduction="sum")
 
             ratio = torch.exp(new_lp - old_lp_t)
             surr1 = ratio * adv_t
@@ -558,7 +597,14 @@ def _train_ppo_gae_agent(
             mu_align = torch.mean(torch.clamp(adv_t, min=0.0) * (mu.squeeze(-1) - signed_act_t) ** 2)
 
             value_loss = F.mse_loss(vals.squeeze(-1), ret_t)
-            loss = disc_loss + 0.35 * cont_loss + 0.20 * mu_align + 0.50 * value_loss - ent_coef * entropy
+            bc_anchor = torch.tensor(0.0, device=dev)
+            if bc_states:
+                _, _, bc_logits_now, _ = agent(bc_st_t)
+                bc_anchor = F.cross_entropy(bc_logits_now, bc_act_t, weight=bc_class_w)
+            loss = (
+                disc_loss + 0.35 * cont_loss + 0.20 * mu_align + 0.50 * value_loss
+                - max(ent_coef, 0.04) * entropy + 0.35 * action_balance_kl + 0.55 * bc_anchor
+            )
 
             opt.zero_grad()
             loss.backward()
@@ -580,6 +626,7 @@ def _train_ppo_gae_agent(
     return agent, {
         "ppo_mean_loss": round(float(np.mean(all_losses)) if all_losses else 0.0, 5),
         "episodes": episodes,
+        "correction_episodes": correction_episodes,
         "temperature": round(float(ppo_temperature), 4),
         "bc_temperature": round(float(bc_temperature), 4),
         "bc_class_counts": {ACTION_NAMES[i]: int(v) for i, v in enumerate(np.bincount(np.asarray(bc_actions, dtype=np.int64), minlength=4))} if bc_actions else {},
@@ -625,7 +672,22 @@ def _evaluate_cross_asset_tactical_portfolio(
     df["cost"] = np.abs(df["w_hold"] - df["prev_w"]) * one_way_cost
     df["net_pnl"] = df["w_hold"] * df["raw_ret_h1"] - df["cost"]
 
-    daily_ret = df.groupby("Date")["net_pnl"].sum().to_numpy(dtype=np.float64)
+    raw_daily_ret = df.groupby("Date")["net_pnl"].sum().to_numpy(dtype=np.float64)
+    # Causal drawdown circuit breaker. Exposure scales down only from the
+    # prior day's equity drawdown, so the current day's return never informs
+    # its own position size. This targets the 20% OOS loss limit while keeping
+    # the VIX and inverse-volatility controls above intact.
+    daily_ret = np.zeros_like(raw_daily_ret)
+    risk_equity = 1.0
+    risk_peak = 1.0
+    drawdown_guard_scales: List[float] = []
+    for i, ret in enumerate(raw_daily_ret):
+        prior_dd = max(0.0, 1.0 - risk_equity / max(risk_peak, 1e-12))
+        scale = float(np.clip((0.20 - prior_dd) / 0.10, 0.05, 1.0)) if prior_dd > 0.10 else 1.0
+        daily_ret[i] = float(ret) * scale
+        risk_equity *= max(0.01, 1.0 + daily_ret[i])
+        risk_peak = max(risk_peak, risk_equity)
+        drawdown_guard_scales.append(scale)
     dsr_res = deflated_sharpe_ratio(daily_ret, n_trials=n_trials, periods_per_year=252)
 
     eq = np.cumprod(1.0 + daily_ret)
@@ -637,16 +699,25 @@ def _evaluate_cross_asset_tactical_portfolio(
         "cagr_pct": round(ann_ret, 2),
         "max_drawdown_pct": round(max_dd, 2),
         "trading_days": int(len(daily_ret)),
+        "drawdown_guard": {
+            "enabled": True,
+            "trigger_pct": 10.0,
+            "target_pct": 20.0,
+            "min_scale": 0.05,
+            "mean_scale": round(float(np.mean(drawdown_guard_scales)), 3) if drawdown_guard_scales else 1.0,
+        },
     }
 
 
-def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_symbols: Optional[int] = None) -> Dict[str, Any]:
+def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_symbols: Optional[int] = None, device: str = "cpu") -> Dict[str, Any]:
     os.makedirs(CHECKPOINTS_DIR, exist_ok=True)
     mlflow_db = os.path.join(CHECKPOINTS_DIR, "mlflow.db").replace("\\", "/")
     mlflow.set_tracking_uri(f"sqlite:///{mlflow_db}")
     mlflow.set_experiment("QuantCopilot_Phase1_PurgedCV")
 
     t0 = time.perf_counter()
+    dev = torch.device(device)
+    logger.info("Neural training device: %s", dev)
     panel = load_panel_universe(min_rows=300, max_symbols=max_symbols)
     X = panel["X"]
     meta = panel["meta"]
@@ -737,18 +808,18 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
             max_val_dt = str(dates[val_idx[-1]])
             sq_tr_mask = seq_dates <= max_tr_dt
             nn_fold = _train_causal_tft(
-                seq_X[sq_tr_mask], seq_y[sq_tr_mask], seq_tb[sq_tr_mask], epochs=nn_epochs, batch_size=256
+                seq_X[sq_tr_mask], seq_y[sq_tr_mask], seq_tb[sq_tr_mask], epochs=nn_epochs, batch_size=256, device=str(dev)
             )
 
             sq_val_mask = (seq_dates >= min_val_dt) & (seq_dates <= max_val_dt)
             nn_val_lookup: Dict[Tuple[str, str], np.ndarray] = {}
             if sq_val_mask.sum() > 0:
-                sv_tensor = torch.from_numpy(seq_X[sq_val_mask]).to("cpu")
+                sv_tensor = torch.from_numpy(seq_X[sq_val_mask]).to(dev)
                 with torch.no_grad():
                     qv_list = []
                     for i0 in range(0, len(sv_tensor), 512):
                         q_out, _, _, _ = nn_fold(sv_tensor[i0 : i0 + 512])
-                        qv_list.append(q_out.numpy())
+                        qv_list.append(q_out.cpu().numpy())
                     qv_all = np.vstack(qv_list)
                 for s_name, s_dt, q_mat in zip(seq_bundle["syms"][sq_val_mask], seq_dates[sq_val_mask], qv_all):
                     nn_val_lookup[(str(s_name), str(s_dt))] = q_mat
@@ -992,7 +1063,7 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         }
         ens_prod.save(ENSEMBLE_PKL_PATH)
 
-        nn_prod = _train_causal_tft(seq_X, seq_y, seq_tb, epochs=nn_epochs, batch_size=256)
+        nn_prod = _train_causal_tft(seq_X, seq_y, seq_tb, epochs=nn_epochs, batch_size=256, device=str(dev))
         ckpt_tft = os.path.join(CHECKPOINTS_DIR, "temporal_forecaster.pt")
         meta_tft = os.path.join(CHECKPOINTS_DIR, "temporal_forecaster.meta.json")
         torch.save(nn_prod.state_dict(), ckpt_tft)
@@ -1038,6 +1109,7 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
         policy_counts: Dict[str, float] = {"BUY_LONG": 0.0, "SELL_SHORT": 0.0, "HOLD_WAIT": 0.0, "HEDGE_REDUCE": 0.0}
         stance_counts: Dict[str, float] = {"BUY_LONG": 0.0, "SELL_SHORT": 0.0, "HOLD_WAIT": 0.0, "HEDGE_REDUCE": 0.0}
         sym_sharpes: List[float] = []
+        sym_max_drawdowns: List[float] = []
         sym_eval_count = 0
         policy_eval_count = 0
         stance_eval_count = 0
@@ -1048,6 +1120,8 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
             if len(sub_df) < 120:
                 continue
             bt = sim.simulate_backtest(sym, sub_df["Close"].tolist(), df=sub_df, initial_capital=100000.0)
+            if "maxDrawdownPct" in bt:
+                sym_max_drawdowns.append(float(bt["maxDrawdownPct"]))
             # Per-bar policy stance (LONG / SHORT / FLAT-hold / de-risk) is the honest
             # "what is the strategy doing" distribution used to detect action collapse.
             for k, v in bt.get("stanceActionDistribution", {}).items():
@@ -1099,6 +1173,8 @@ def main(n_trials: int = 12, nn_epochs: int = 6, drl_episodes: int = 24, max_sym
                 "policy_evaluated_symbols": policy_eval_count,
                 "stance_evaluated_symbols": stance_eval_count,
                 "mean_symbol_sharpe": round(float(np.mean(sym_sharpes)) if sym_sharpes else 0.0, 4),
+                "mean_symbol_max_drawdown_pct": round(float(np.mean(sym_max_drawdowns)) if sym_max_drawdowns else 0.0, 2),
+                "worst_symbol_max_drawdown_pct": round(float(np.max(sym_max_drawdowns)) if sym_max_drawdowns else 0.0, 2),
                 "action_distribution_pct": agg_actions,
                 "max_single_action_pct": max_action_share,
                 "policy_argmax_pct": policy_actions,
@@ -1132,5 +1208,8 @@ if __name__ == "__main__":
     parser.add_argument("--nn-epochs", type=int, default=6, help="Causal TFT-Lite epochs per fold")
     parser.add_argument("--drl-episodes", type=int, default=24, help="PPO-GAE episodes")
     parser.add_argument("--max-symbols", type=int, default=None, help="Optional cap on symbols for smoke runs")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda" if torch.cuda.is_available() else "cpu", help="Device for neural model training")
     args = parser.parse_args()
-    main(n_trials=args.trials, nn_epochs=args.nn_epochs, drl_episodes=args.drl_episodes, max_symbols=args.max_symbols)
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("--device cuda requested, but this PyTorch build cannot access CUDA")
+    main(n_trials=args.trials, nn_epochs=args.nn_epochs, drl_episodes=args.drl_episodes, max_symbols=args.max_symbols, device=args.device)

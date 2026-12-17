@@ -61,5 +61,12 @@
     "Calendar_Dow_Cos",
     "Calendar_Dom_Sin"
   ],
-  "trained_at": "2026-12-10T19:47:12.752012+00:00"
+  "trained_at": "2026-12-17T10:54:40.353419+00:00",
+  "policy_temperature": 0.5774,
+  "bc_class_counts": {
+    "BUY_LONG": 151,
+    "SELL_SHORT": 338,
+    "HOLD_WAIT": 274,
+    "HEDGE_REDUCE": 265
+  }
 }

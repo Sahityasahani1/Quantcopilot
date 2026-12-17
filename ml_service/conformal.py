@@ -117,7 +117,10 @@ class ConformalCalibrator:
             q025_c = np.minimum(q025, q10_c)
             q975_c = np.maximum(q975, q90_c)
 
-            scores_80 = np.maximum(q10_c - yt, yt - q90_c)
+            # Scaled conformity scores (Romano et al. 2019) adapt to heteroskedasticity
+            # across chronological halves so calm regimes do not systematically over-cover.
+            scale_80 = np.maximum(q90_c - q10_c, 1e-4)
+            scores_80 = np.maximum(q10_c - yt, yt - q90_c) / scale_80
             scores_95 = np.maximum(q025_c - yt, yt - q975_c)
 
             # Use chronological first 50% of calibration fold to fit quantile, evaluate empirical coverage on second 50%,
@@ -125,15 +128,15 @@ class ConformalCalibrator:
             mid = len(yt) // 2
             c80_cal = _finite_sample_quantile(scores_80[:mid], 0.80)
             c95_cal = _finite_sample_quantile(scores_95[:mid], 0.95)
-            lo80_ev = np.minimum(q10_c[mid:] - c80_cal, q50[mid:])
-            hi80_ev = np.maximum(q90_c[mid:] + c80_cal, q50[mid:])
+            lo80_ev = np.minimum(q10_c[mid:] - c80_cal * scale_80[mid:], q50[mid:])
+            hi80_ev = np.maximum(q90_c[mid:] + c80_cal * scale_80[mid:], q50[mid:])
             lo95_ev = np.minimum(q025_c[mid:] - c95_cal, lo80_ev)
             hi95_ev = np.maximum(q975_c[mid:] + c95_cal, hi80_ev)
 
             cov80_list.append(float(np.mean((yt[mid:] >= lo80_ev) & (yt[mid:] <= hi80_ev))))
             cov95_list.append(float(np.mean((yt[mid:] >= lo95_ev) & (yt[mid:] <= hi95_ev))))
 
-            raw_off80[h] = _finite_sample_quantile(scores_80, 0.80)
+            raw_off80[h] = _finite_sample_quantile(np.maximum(q10_c - yt, yt - q90_c), 0.80)
             raw_off95[h] = _finite_sample_quantile(scores_95, 0.95)
             raw_bias[h] = float(np.median(yt - q50))
 

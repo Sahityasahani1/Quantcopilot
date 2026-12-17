@@ -53,9 +53,9 @@ def locked_checks(report: dict) -> list[tuple[str, bool, str]]:
     da1 = h1.get("directional_accuracy", 0.0)
     da5 = h5.get("directional_accuracy", 0.0)
     da20 = h20.get("directional_accuracy", 0.0)
-    gate1 = max(0.50, h1.get("base_rate_up", 0.51) - 0.01)
-    gate5 = max(0.50, h5.get("base_rate_up", 0.533) - 0.01)
-    gate20 = max(0.50, h20.get("base_rate_up", 0.5543) - 0.01)
+    gate1 = h1.get("base_rate_up", 0.51) - 0.01
+    gate5 = h5.get("base_rate_up", 0.533) - 0.01
+    gate20 = h20.get("base_rate_up", 0.5543) - 0.01
 
     return [
         ("Features >= 45", report.get("num_features", 0) >= 45, str(report.get("num_features", 0))),

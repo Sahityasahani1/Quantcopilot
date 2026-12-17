@@ -1,7 +1,15 @@
 {
-  "generated_at": "2026-12-12T04:48:02Z",
+  "generated_at": "2026-12-17T04:24:13Z",
   "cache": "ml_service\\checkpoints\\oof_cache.npz",
-  "neutralisation": "cross-sectional demean + optional beta-neutral signal (no sector map in repo)",
+  "neutralisation": "within-sector demean with equal sector long/short weights and beta-neutral signal",
+  "sector_map": "ml_service\\data_cache\\sector_map.json",
+  "fill_mode": "next_open",
+  "snapshot": {
+    "generated_at": "2026-12-17T04:24:13Z",
+    "cache": "ml_service\\checkpoints\\oof_cache.npz",
+    "fill_mode": "next_open",
+    "sector_map": "ml_service\\data_cache\\sector_map.json"
+  },
   "signal": "q50 (out-of-fold median quantile, PIT walk-forward)",
   "benchmark": "equal-weight average of the same panel's h-day forward returns",
   "slippage_bps_per_side": 10.0,
@@ -13,250 +21,282 @@
   },
   "horizons": {
     "20": {
-      "universe_symbols": 211,
+      "universe_symbols": 644,
       "periods": 131,
       "date_range": [
         "2016-06-02",
-        "2026-12-10"
+        "2026-12-15"
       ],
       "benchmark_ew": {
         "n_periods": 130,
-        "sharpe": 1.14,
-        "cagr_pct": 23.24,
-        "ann_vol_pct": 20.47,
-        "max_drawdown_pct": -36.7,
-        "hit_rate_pct": 67.69,
-        "t_stat": 3.66,
-        "mean_period_ret_pct": 1.851
+        "sharpe": 0.854,
+        "cagr_pct": 19.41,
+        "ann_vol_pct": 24.63,
+        "max_drawdown_pct": -54.82,
+        "hit_rate_pct": 63.85,
+        "t_stat": 2.74,
+        "mean_period_ret_pct": 1.669
       },
       "signal_diagnostics": {
-        "n_dates": 2584,
-        "mean_ic_normalised_target": 0.0563,
-        "mean_ic_raw_return": 0.031,
-        "mean_ic_beta_residual": 0.0585,
-        "top_quintile_excess_raw_ann_pct": 4.94,
-        "top_quintile_excess_raw_t": 9.54,
-        "top_quintile_excess_resid_ann_pct": 8.7,
-        "top_quintile_excess_resid_t": 14.71,
-        "long_short_resid_spread_ann_pct_gross2": 16.84,
-        "long_short_resid_spread_t": 14.9,
+        "n_dates": 2587,
+        "mean_ic_normalised_target": 0.055,
+        "mean_ic_raw_return": 0.0432,
+        "mean_ic_beta_residual": 0.0677,
+        "top_quintile_excess_raw_ann_pct": 10.45,
+        "top_quintile_excess_raw_t": 18.18,
+        "top_quintile_excess_resid_ann_pct": 13.75,
+        "top_quintile_excess_resid_t": 27.78,
+        "long_short_resid_spread_ann_pct_gross2": 24.69,
+        "long_short_resid_spread_t": 25.69,
         "per_year": {
           "2016": {
             "n_dates": 144,
-            "ic_raw": 0.0049,
-            "ic_resid": 0.0207,
-            "top_excess_resid_ann_pct": 5.4
+            "ic_raw": 0.0436,
+            "ic_resid": 0.0505,
+            "top_excess_resid_ann_pct": 4.1
           },
           "2017": {
             "n_dates": 248,
-            "ic_raw": 0.0265,
-            "ic_resid": 0.1242,
-            "top_excess_resid_ann_pct": 12.6
+            "ic_raw": 0.0208,
+            "ic_resid": 0.0809,
+            "top_excess_resid_ann_pct": 11.9
           },
           "2018": {
             "n_dates": 246,
-            "ic_raw": 0.0853,
-            "ic_resid": 0.0813,
-            "top_excess_resid_ann_pct": 5.8
+            "ic_raw": 0.0856,
+            "ic_resid": 0.0789,
+            "top_excess_resid_ann_pct": 8.5
           },
           "2019": {
             "n_dates": 245,
-            "ic_raw": 0.0963,
-            "ic_resid": 0.139,
-            "top_excess_resid_ann_pct": 14.5
+            "ic_raw": 0.0949,
+            "ic_resid": 0.1209,
+            "top_excess_resid_ann_pct": 16.1
           },
           "2020": {
             "n_dates": 251,
-            "ic_raw": 0.0252,
-            "ic_resid": 0.0456,
-            "top_excess_resid_ann_pct": 11.3
+            "ic_raw": 0.0265,
+            "ic_resid": 0.0433,
+            "top_excess_resid_ann_pct": 18.4
           },
           "2021": {
             "n_dates": 248,
-            "ic_raw": 0.0568,
-            "ic_resid": 0.0998,
-            "top_excess_resid_ann_pct": 26.8
+            "ic_raw": 0.0381,
+            "ic_resid": 0.0877,
+            "top_excess_resid_ann_pct": 22.3
           },
           "2022": {
             "n_dates": 248,
-            "ic_raw": -0.0052,
-            "ic_resid": -0.0041,
-            "top_excess_resid_ann_pct": 3.0
+            "ic_raw": 0.0231,
+            "ic_resid": 0.0222,
+            "top_excess_resid_ann_pct": 9.5
           },
           "2023": {
             "n_dates": 245,
-            "ic_raw": 0.02,
-            "ic_resid": 0.0719,
-            "top_excess_resid_ann_pct": 9.7
+            "ic_raw": 0.0347,
+            "ic_resid": 0.0943,
+            "top_excess_resid_ann_pct": 23.1
           },
           "2024": {
             "n_dates": 248,
-            "ic_raw": 0.0204,
-            "ic_resid": 0.0332,
-            "top_excess_resid_ann_pct": 1.7
+            "ic_raw": 0.0402,
+            "ic_resid": 0.0629,
+            "top_excess_resid_ann_pct": 14.2
           },
           "2025": {
             "n_dates": 249,
-            "ic_raw": -0.0287,
-            "ic_resid": 0.011,
-            "top_excess_resid_ann_pct": -2.2
+            "ic_raw": 0.0191,
+            "ic_resid": 0.0606,
+            "top_excess_resid_ann_pct": 10.7
           },
           "2026": {
-            "n_dates": 212,
-            "ic_raw": 0.0291,
-            "ic_resid": -0.0014,
-            "top_excess_resid_ann_pct": 5.5
+            "n_dates": 215,
+            "ic_raw": 0.051,
+            "ic_resid": 0.0321,
+            "top_excess_resid_ann_pct": 7.7
           }
         }
       },
       "long_only": {
         "metrics": {
           "n_periods": 130,
-          "sharpe": 1.275,
-          "cagr_pct": 28.7,
-          "ann_vol_pct": 22.01,
-          "max_drawdown_pct": -35.38,
-          "hit_rate_pct": 70.77,
-          "t_stat": 4.1,
-          "mean_period_ret_pct": 2.228,
-          "ann_turnover_ratio": 7.52,
-          "ann_cost_pct": 3.72,
+          "sharpe": 1.067,
+          "cagr_pct": 24.33,
+          "ann_vol_pct": 23.2,
+          "max_drawdown_pct": -45.57,
+          "hit_rate_pct": 66.92,
+          "t_stat": 3.43,
+          "mean_period_ret_pct": 1.965,
+          "ann_turnover_ratio": 8.25,
+          "ann_cost_pct": 4.08,
           "avg_gross_exposure": 1.0,
-          "avg_names": 38.4
+          "avg_names": 102.4
         },
         "gross_metrics": {
           "n_periods": 130,
-          "sharpe": 1.444,
-          "cagr_pct": 33.48,
-          "ann_vol_pct": 22.0,
-          "max_drawdown_pct": -34.95,
-          "hit_rate_pct": 73.85,
-          "t_stat": 4.64,
-          "mean_period_ret_pct": 2.522
+          "sharpe": 1.243,
+          "cagr_pct": 29.42,
+          "ann_vol_pct": 23.21,
+          "max_drawdown_pct": -41.2,
+          "hit_rate_pct": 68.46,
+          "t_stat": 3.99,
+          "mean_period_ret_pct": 2.288
         },
         "alpha_beta": {
-          "beta": 1.035,
-          "alpha_ann_pct": 3.93,
-          "alpha_tstat": 1.99
+          "beta": 0.911,
+          "alpha_ann_pct": 5.59,
+          "alpha_tstat": 2.95
         }
       },
       "long_short_cash": {
         "metrics": {
           "n_periods": 130,
-          "sharpe": 0.463,
-          "cagr_pct": 4.38,
-          "ann_vol_pct": 10.49,
-          "max_drawdown_pct": -22.61,
-          "hit_rate_pct": 57.69,
-          "t_stat": 1.49,
-          "mean_period_ret_pct": 0.386,
-          "ann_turnover_ratio": 15.7,
-          "ann_cost_pct": 7.76,
+          "sharpe": 0.694,
+          "cagr_pct": 7.11,
+          "ann_vol_pct": 10.78,
+          "max_drawdown_pct": -17.09,
+          "hit_rate_pct": 60.77,
+          "t_stat": 2.23,
+          "mean_period_ret_pct": 0.594,
+          "ann_turnover_ratio": 16.75,
+          "ann_cost_pct": 8.28,
           "avg_gross_exposure": 2.0,
-          "avg_names": 76.8
+          "avg_names": 204.7
         },
         "gross_metrics": {
           "n_periods": 130,
-          "sharpe": 1.203,
-          "cagr_pct": 12.75,
-          "ann_vol_pct": 10.49,
-          "max_drawdown_pct": -19.08,
-          "hit_rate_pct": 69.23,
-          "t_stat": 3.86,
-          "mean_period_ret_pct": 1.001
+          "sharpe": 1.463,
+          "cagr_pct": 16.27,
+          "ann_vol_pct": 10.77,
+          "max_drawdown_pct": -14.98,
+          "hit_rate_pct": 70.77,
+          "t_stat": 4.7,
+          "mean_period_ret_pct": 1.251
         }
       },
       "long_short_beta_neutral": {
         "metrics": {
           "n_periods": 130,
-          "sharpe": 0.542,
-          "cagr_pct": 5.19,
-          "ann_vol_pct": 10.35,
-          "max_drawdown_pct": -20.85,
-          "hit_rate_pct": 57.69,
-          "t_stat": 1.74,
-          "mean_period_ret_pct": 0.445,
-          "ann_turnover_ratio": 15.85,
-          "ann_cost_pct": 7.83,
-          "avg_gross_exposure": 2.0,
-          "avg_names": 76.8
+          "sharpe": 0.825,
+          "cagr_pct": 8.61,
+          "ann_vol_pct": 10.75,
+          "max_drawdown_pct": -16.61,
+          "hit_rate_pct": 63.85,
+          "t_stat": 2.65,
+          "mean_period_ret_pct": 0.704,
+          "ann_turnover_ratio": 16.67,
+          "ann_cost_pct": 8.24,
+          "avg_gross_exposure": 1.98,
+          "avg_names": 204.7
         },
         "gross_metrics": {
           "n_periods": 130,
-          "sharpe": 1.299,
-          "cagr_pct": 13.69,
-          "ann_vol_pct": 10.35,
-          "max_drawdown_pct": -17.27,
-          "hit_rate_pct": 69.23,
-          "t_stat": 4.17,
-          "mean_period_ret_pct": 1.067
+          "sharpe": 1.593,
+          "cagr_pct": 17.84,
+          "ann_vol_pct": 10.74,
+          "max_drawdown_pct": -14.13,
+          "hit_rate_pct": 71.54,
+          "t_stat": 5.12,
+          "mean_period_ret_pct": 1.358
         },
         "alpha_beta": {
-          "beta": -0.018,
-          "alpha_ann_pct": 6.03,
-          "alpha_tstat": 1.77
+          "beta": -0.143,
+          "alpha_ann_pct": 11.89,
+          "alpha_tstat": 3.63
         }
+      },
+      "long_short_sector_neutral": {
+        "metrics": {
+          "n_periods": 130,
+          "sharpe": 0.397,
+          "cagr_pct": 2.61,
+          "ann_vol_pct": 7.15,
+          "max_drawdown_pct": -13.02,
+          "hit_rate_pct": 57.69,
+          "t_stat": 1.28,
+          "mean_period_ret_pct": 0.225,
+          "ann_turnover_ratio": 17.07,
+          "ann_cost_pct": 8.44,
+          "avg_gross_exposure": 2.0,
+          "avg_names": 201.7
+        },
+        "gross_metrics": {
+          "n_periods": 130,
+          "sharpe": 1.581,
+          "cagr_pct": 11.6,
+          "ann_vol_pct": 7.13,
+          "max_drawdown_pct": -9.83,
+          "hit_rate_pct": 70.0,
+          "t_stat": 5.08,
+          "mean_period_ret_pct": 0.895
+        },
+        "alpha_beta": {
+          "beta": -0.089,
+          "alpha_ann_pct": 4.71,
+          "alpha_tstat": 2.14
+        },
+        "sector_coverage_pct": 99.84
       },
       "long_short_futures": {
         "metrics": {
           "n_periods": 130,
-          "sharpe": 0.916,
-          "cagr_pct": 9.31,
-          "ann_vol_pct": 10.34,
-          "max_drawdown_pct": -19.1,
-          "hit_rate_pct": 65.38,
-          "t_stat": 2.94,
-          "mean_period_ret_pct": 0.752,
-          "ann_turnover_ratio": 15.85,
-          "ann_cost_pct": 3.97,
-          "avg_gross_exposure": 2.0,
-          "avg_names": 76.8
+          "sharpe": 1.204,
+          "cagr_pct": 13.08,
+          "ann_vol_pct": 10.75,
+          "max_drawdown_pct": -15.39,
+          "hit_rate_pct": 70.0,
+          "t_stat": 3.87,
+          "mean_period_ret_pct": 1.027,
+          "ann_turnover_ratio": 16.67,
+          "ann_cost_pct": 4.17,
+          "avg_gross_exposure": 1.98,
+          "avg_names": 204.7
         }
       },
       "capacity": {
-        "capacity_cr_median": 2.3,
-        "capacity_cr_p10": 0.4,
+        "capacity_cr_median": 0.0,
+        "capacity_cr_p10": 0.0,
         "n_periods": 130,
-        "skipped_stale_names": 4
+        "skipped_stale_names": 0
       },
       "cost_sensitivity": [
         {
           "slippage_bps": 0.0,
-          "net_sharpe": 1.344,
-          "net_cagr_pct": 30.62
+          "net_sharpe": 1.138,
+          "net_cagr_pct": 26.37
         },
         {
           "slippage_bps": 5.0,
-          "net_sharpe": 1.309,
-          "net_cagr_pct": 29.66
+          "net_sharpe": 1.103,
+          "net_cagr_pct": 25.35
         },
         {
           "slippage_bps": 10.0,
-          "net_sharpe": 1.275,
-          "net_cagr_pct": 28.7
+          "net_sharpe": 1.067,
+          "net_cagr_pct": 24.33
         },
         {
           "slippage_bps": 20.0,
-          "net_sharpe": 1.207,
-          "net_cagr_pct": 26.81
+          "net_sharpe": 0.996,
+          "net_cagr_pct": 22.33
         },
         {
           "slippage_bps": 40.0,
-          "net_sharpe": 1.07,
-          "net_cagr_pct": 23.11
+          "net_sharpe": 0.854,
+          "net_cagr_pct": 18.41
         }
       ]
     }
   },
   "pbo": {
     "20": {
-      "pbo": 0.2714285714285714,
-      "n_trials": 90,
+      "pbo": 0.21428571428571427,
+      "n_trials": 120,
       "n_periods": 131,
       "n_combos": 70,
-      "mean_oos_rank_pct": 0.6963492063492062,
-      "median_lambda": 0.9707789171582247,
-      "n_variants": 90,
+      "mean_oos_rank_pct": 0.7103571428571429,
+      "median_lambda": 1.4230652054484296,
+      "n_variants": 120,
       "variants": [
         "q50|q0.1|long_only|demean",
         "q50|q0.1|long_only|beta",
@@ -264,98 +304,128 @@
         "q50|q0.1|long_short|beta",
         "q50|q0.1|long_short_beta|demean",
         "q50|q0.1|long_short_beta|beta",
+        "q50|q0.1|long_short_sector|demean",
+        "q50|q0.1|long_short_sector|beta",
         "q50|q0.2|long_only|demean",
         "q50|q0.2|long_only|beta",
         "q50|q0.2|long_short|demean",
         "q50|q0.2|long_short|beta",
         "q50|q0.2|long_short_beta|demean",
         "q50|q0.2|long_short_beta|beta",
+        "q50|q0.2|long_short_sector|demean",
+        "q50|q0.2|long_short_sector|beta",
         "q50|q0.3|long_only|demean",
         "q50|q0.3|long_only|beta",
         "q50|q0.3|long_short|demean",
         "q50|q0.3|long_short|beta",
         "q50|q0.3|long_short_beta|demean",
         "q50|q0.3|long_short_beta|beta",
+        "q50|q0.3|long_short_sector|demean",
+        "q50|q0.3|long_short_sector|beta",
         "calibrated|q0.1|long_only|demean",
         "calibrated|q0.1|long_only|beta",
         "calibrated|q0.1|long_short|demean",
         "calibrated|q0.1|long_short|beta",
         "calibrated|q0.1|long_short_beta|demean",
         "calibrated|q0.1|long_short_beta|beta",
+        "calibrated|q0.1|long_short_sector|demean",
+        "calibrated|q0.1|long_short_sector|beta",
         "calibrated|q0.2|long_only|demean",
         "calibrated|q0.2|long_only|beta",
         "calibrated|q0.2|long_short|demean",
         "calibrated|q0.2|long_short|beta",
         "calibrated|q0.2|long_short_beta|demean",
         "calibrated|q0.2|long_short_beta|beta",
+        "calibrated|q0.2|long_short_sector|demean",
+        "calibrated|q0.2|long_short_sector|beta",
         "calibrated|q0.3|long_only|demean",
         "calibrated|q0.3|long_only|beta",
         "calibrated|q0.3|long_short|demean",
         "calibrated|q0.3|long_short|beta",
         "calibrated|q0.3|long_short_beta|demean",
         "calibrated|q0.3|long_short_beta|beta",
+        "calibrated|q0.3|long_short_sector|demean",
+        "calibrated|q0.3|long_short_sector|beta",
         "lgb|q0.1|long_only|demean",
         "lgb|q0.1|long_only|beta",
         "lgb|q0.1|long_short|demean",
         "lgb|q0.1|long_short|beta",
         "lgb|q0.1|long_short_beta|demean",
         "lgb|q0.1|long_short_beta|beta",
+        "lgb|q0.1|long_short_sector|demean",
+        "lgb|q0.1|long_short_sector|beta",
         "lgb|q0.2|long_only|demean",
         "lgb|q0.2|long_only|beta",
         "lgb|q0.2|long_short|demean",
         "lgb|q0.2|long_short|beta",
         "lgb|q0.2|long_short_beta|demean",
         "lgb|q0.2|long_short_beta|beta",
+        "lgb|q0.2|long_short_sector|demean",
+        "lgb|q0.2|long_short_sector|beta",
         "lgb|q0.3|long_only|demean",
         "lgb|q0.3|long_only|beta",
         "lgb|q0.3|long_short|demean",
         "lgb|q0.3|long_short|beta",
         "lgb|q0.3|long_short_beta|demean",
         "lgb|q0.3|long_short_beta|beta",
+        "lgb|q0.3|long_short_sector|demean",
+        "lgb|q0.3|long_short_sector|beta",
         "cat|q0.1|long_only|demean",
         "cat|q0.1|long_only|beta",
         "cat|q0.1|long_short|demean",
         "cat|q0.1|long_short|beta",
         "cat|q0.1|long_short_beta|demean",
         "cat|q0.1|long_short_beta|beta",
+        "cat|q0.1|long_short_sector|demean",
+        "cat|q0.1|long_short_sector|beta",
         "cat|q0.2|long_only|demean",
         "cat|q0.2|long_only|beta",
         "cat|q0.2|long_short|demean",
         "cat|q0.2|long_short|beta",
         "cat|q0.2|long_short_beta|demean",
         "cat|q0.2|long_short_beta|beta",
+        "cat|q0.2|long_short_sector|demean",
+        "cat|q0.2|long_short_sector|beta",
         "cat|q0.3|long_only|demean",
         "cat|q0.3|long_only|beta",
         "cat|q0.3|long_short|demean",
         "cat|q0.3|long_short|beta",
         "cat|q0.3|long_short_beta|demean",
         "cat|q0.3|long_short_beta|beta",
+        "cat|q0.3|long_short_sector|demean",
+        "cat|q0.3|long_short_sector|beta",
         "ridge|q0.1|long_only|demean",
         "ridge|q0.1|long_only|beta",
         "ridge|q0.1|long_short|demean",
         "ridge|q0.1|long_short|beta",
         "ridge|q0.1|long_short_beta|demean",
         "ridge|q0.1|long_short_beta|beta",
+        "ridge|q0.1|long_short_sector|demean",
+        "ridge|q0.1|long_short_sector|beta",
         "ridge|q0.2|long_only|demean",
         "ridge|q0.2|long_only|beta",
         "ridge|q0.2|long_short|demean",
         "ridge|q0.2|long_short|beta",
         "ridge|q0.2|long_short_beta|demean",
         "ridge|q0.2|long_short_beta|beta",
+        "ridge|q0.2|long_short_sector|demean",
+        "ridge|q0.2|long_short_sector|beta",
         "ridge|q0.3|long_only|demean",
         "ridge|q0.3|long_only|beta",
         "ridge|q0.3|long_short|demean",
         "ridge|q0.3|long_short|beta",
         "ridge|q0.3|long_short_beta|demean",
-        "ridge|q0.3|long_short_beta|beta"
+        "ridge|q0.3|long_short_beta|beta",
+        "ridge|q0.3|long_short_sector|demean",
+        "ridge|q0.3|long_short_sector|beta"
       ],
       "shortlist_long_only": {
-        "pbo": 0.22857142857142856,
+        "pbo": 0.1,
         "n_trials": 30,
         "n_periods": 131,
         "n_combos": 70,
-        "mean_oos_rank_pct": 0.6528571428571428,
-        "median_lambda": 0.7419373447293771,
+        "mean_oos_rank_pct": 0.7971428571428572,
+        "median_lambda": 1.6486586255873819,
         "variants": [
           "q50|q0.1|long_only|demean",
           "q50|q0.1|long_only|beta",

@@ -9,7 +9,7 @@ promotion against *tradeable* evidence rather than the old hard-coded
 Promotion requires a cost-surviving edge:
   - raw-return and beta-residual rank IC,
   - long-only alpha vs an equal-weight benchmark net of cash costs,
-  - long/short net spread after costs (beta-neutral proxy),
+  - sector-neutral long/short net spread after costs (beta-neutral fallback),
   - low CSCV PBO for both the strategy grid and model-selection trials.
 
 Absolute directional accuracy and the vol-normalised target IC are printed as

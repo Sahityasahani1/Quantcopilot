@@ -404,10 +404,10 @@ PROMOTION_THRESHOLDS: Dict[str, float] = {
     # Long-only book must beat the equal-weight universe after Indian cash costs.
     "min_long_only_alpha_ann_pct": 1.0,
     "min_long_only_alpha_t": 2.0,
-    # Long/short leg must survive costs; beta-neutral is the sector-neutral proxy
-    # because this repo has no sector map yet. The gate uses the L/S book's
-    # alpha vs zero (beta-hedged) rather than CAGR, and its alpha t-stat rather
-    # than the ordinary mean-return t-stat.
+    # Long/short leg must survive costs; when the sector map is present the
+    # sector-neutral book is used, otherwise the beta-neutral book is the proxy.
+    # The gate uses the L/S book's alpha measure rather than CAGR, and its alpha
+    # t-stat rather than the ordinary mean-return t-stat.
     "min_ls_net_spread_ann_pct": 2.0,
     "min_ls_net_t": 2.0,
     # Neither the strategy grid nor the threshold-rule trials may be overfit.
@@ -430,11 +430,12 @@ def evaluate_tradeable_promotion(
 
       1. Raw-return rank IC (and beta-residual IC) on the OOF predictions.
       2. Positive long-only alpha vs an equal-weight benchmark after cash costs.
-      3. Positive long/short alpha vs zero after costs (beta-neutral proxy).
+      3. Positive sector-neutral long/short alpha after costs when available,
+         otherwise the beta-neutral proxy.
       4. Low CSCV PBO for the strategy grid and for the threshold-rule sweep.
 
-    Sector-neutral PBO is not computable until a sector map is added; the
-    beta-neutral long/short book is used as the disclosed proxy.
+    When available, the sector-neutral long/short book is the promotion metric;
+    older reports without one retain the beta-neutral proxy.
 
     ``model_pbo`` comes from ``tune_and_train``'s six-threshold signal sweep on
     daily returns. It is a *threshold-rule sensitivity* PBO, not a PBO across
@@ -475,7 +476,10 @@ def evaluate_tradeable_promotion(
     alpha_beta = long_only.get("alpha_beta", {}) or {}
     alpha_ann = float(alpha_beta.get("alpha_ann_pct", float("nan")))
     alpha_t = float(alpha_beta.get("alpha_tstat", float("nan")))
-    ls_block = xs_h.get("long_short_beta_neutral", {}) or {}
+    sector_block = xs_h.get("long_short_sector_neutral", {}) or {}
+    has_sector_neutral = int((sector_block.get("metrics", {}) or {}).get("n_periods", 0)) > 0
+    ls_block = (sector_block if has_sector_neutral
+                else xs_h.get("long_short_beta_neutral", {}) or {})
     ls = ls_block.get("metrics", {}) or {}
     ls_alpha_beta = ls_block.get("alpha_beta", {}) or {}
     # Prefer the beta-hedged alpha vs zero; fall back to net CAGR for old reports.
@@ -517,12 +521,12 @@ def evaluate_tradeable_promotion(
             "detail": "missing" if not np.isfinite(alpha_t) else f"{alpha_t:+.2f}",
         },
         {
-            "name": f"Beta-neutral L/S net alpha >= {th['min_ls_net_spread_ann_pct']}%/yr",
+            "name": f"{'Sector-neutral' if has_sector_neutral else 'Beta-neutral'} L/S net alpha >= {th['min_ls_net_spread_ann_pct']}%/yr",
             "ok": _finite_ge(ls_spread, th["min_ls_net_spread_ann_pct"]),
             "detail": "missing" if not np.isfinite(ls_spread) else f"{ls_spread:+.2f}%/yr",
         },
         {
-            "name": f"Beta-neutral L/S net alpha t >= {th['min_ls_net_t']}",
+            "name": f"{'Sector-neutral' if has_sector_neutral else 'Beta-neutral'} L/S net alpha t >= {th['min_ls_net_t']}",
             "ok": _finite_ge(ls_t, th["min_ls_net_t"]),
             "detail": "missing" if not np.isfinite(ls_t) else f"{ls_t:+.2f}",
         },
@@ -551,8 +555,10 @@ def evaluate_tradeable_promotion(
             "normalised_target_ic": round(float(h.get("daily_mean_ic", 0.0)), 4),
             "neutralisation_note": xs_note,
             "sector_neutral_note": (
-                "No sector map in repo; beta-neutral long/short used as the "
-                "disclosed sector-neutral proxy."
+                f"Sector-neutral long/short evaluated using {xs_report.get('sector_map')} "
+                f"({sector_block.get('sector_coverage_pct', 0)}% symbol coverage)."
+                if has_sector_neutral and xs_report.get("sector_map") else
+                "No sector map in report; beta-neutral long/short used as the disclosed proxy."
             ),
             "ls_metric_note": (
                 "L/S gate uses beta-hedged alpha vs zero and its alpha t-stat, "
@@ -567,6 +573,7 @@ def evaluate_tradeable_promotion(
             "xs_generated_at": (xs_report or {}).get("generated_at"),
             "xs_cache": (xs_report or {}).get("cache"),
             "slippage_bps_per_side": (xs_report or {}).get("slippage_bps_per_side"),
+            "fill_mode": (xs_report or {}).get("fill_mode"),
         },
         "thresholds": th,
     }

@@ -13,9 +13,8 @@ and answers two questions *before* any retraining:
 Portfolios are **non-overlapping**: signals at date ``t`` are held for exactly ``h``
 trading days, so realised period returns never overlap and Sharpe is not inflated.
 
-Sector neutrality is only applied when an optional symbol->sector JSON is supplied;
-none ships with the repo, so the default is cross-sectional demean + beta-neutral,
-which is disclosed in the report.
+Sector neutrality uses an optional symbol->sector JSON (with OTHER as fallback).
+Execution returns can be computed from cached OHLC bars using close or next_open fills.
 
 Run:
     python -m ml_service.backtest_xs
@@ -89,7 +88,8 @@ def _col(cache: Dict[str, np.ndarray], key: str, q50_slice: bool = False) -> np.
     return arr
 
 
-def load_oof_panel(cache_path: str = OOF_CACHE_PATH, horizon: int = 20) -> pd.DataFrame:
+def load_oof_panel(cache_path: str = OOF_CACHE_PATH, horizon: int = 20,
+                   fill_mode: str = "close", data_dir: str = DATA_CACHE_DIR) -> pd.DataFrame:
     """Build a tidy (date, symbol, prediction, realised) panel for one horizon."""
     cache = np.load(cache_path, allow_pickle=True)
     p = f"h{horizon}"
@@ -107,6 +107,36 @@ def load_oof_panel(cache_path: str = OOF_CACHE_PATH, horizon: int = 20) -> pd.Da
             "beta": _col(cache, f"{p}_beta").astype(np.float64),
         }
     )
+    if fill_mode == "next_open":
+        # Compute Close[t+h] / Open[t+1] - 1 from each asset's own trading calendar.
+        # This avoids relying on cached close-to-close labels for an open execution.
+        next_open_returns: Dict[Tuple[str, str], float] = {}
+        for symbol in df["symbol"].unique():
+            path = _symbol_file(data_dir, str(symbol))
+            if not path:
+                continue
+            try:
+                bars = pd.read_csv(path, usecols=["Date", "Open", "Close"])
+                bars["date"] = pd.to_datetime(bars["Date"]).dt.strftime("%Y-%m-%d")
+                bars["Open"] = pd.to_numeric(bars["Open"], errors="coerce")
+                bars["Close"] = pd.to_numeric(bars["Close"], errors="coerce")
+                bars = bars.dropna(subset=["Open", "Close"]).drop_duplicates("date", keep="last").sort_values("date")
+                opens = bars["Open"].to_numpy(dtype=np.float64)
+                closes = bars["Close"].to_numpy(dtype=np.float64)
+                dates = bars["date"].to_numpy()
+                for start, date in enumerate(dates):
+                    entry = start + 1
+                    exit_idx = start + horizon
+                    if exit_idx < len(bars) and opens[entry] > 0:
+                        next_open_returns[(str(symbol), str(date))] = float(closes[exit_idx] / opens[entry] - 1.0)
+            except (OSError, ValueError, KeyError, pd.errors.ParserError):
+                continue
+        vals = [next_open_returns.get((str(s), str(d)), np.nan)
+                for s, d in zip(df["symbol"], df["date"])]
+        df["y_raw"] = np.asarray(vals, dtype=np.float64)
+        df["y_raw"] = df["y_raw"].where(np.isfinite(df["y_raw"]), np.nan)
+    elif fill_mode != "close":
+        raise ValueError(f"unknown fill mode: {fill_mode}")
     return df
 
 
@@ -142,12 +172,23 @@ def _neutralise(signal: np.ndarray, beta: np.ndarray, method: str) -> np.ndarray
     return s
 
 
+def _sector_demean(signal: np.ndarray, sectors: Sequence[str]) -> np.ndarray:
+    """Remove each date's sector mean while preserving within-sector rankings."""
+    s = np.asarray(signal, dtype=np.float64).copy()
+    labels = np.asarray(sectors, dtype=str)
+    for sector in np.unique(labels):
+        idx = labels == sector
+        s[idx] -= float(np.nanmean(s[idx]))
+    return s
+
+
 def weights_for_date(
     group: pd.DataFrame,
     signal: np.ndarray,
     quantile: float,
     mode: str,
     neutralise: str,
+    sector_map: Optional[Dict[str, str]] = None,
 ) -> Optional[pd.Series]:
     """AUM-fraction weights for one rebalance date, indexed by symbol.
 
@@ -163,7 +204,14 @@ def weights_for_date(
         return None
     group = group.loc[ok]
     signal = signal[ok]
-    s = _neutralise(signal, group["beta"].to_numpy(dtype=np.float64), neutralise)
+    sectors = np.asarray([((sector_map or {}).get(str(sym), "OTHER"))
+                          for sym in group["symbol"].to_numpy()], dtype=str)
+    if mode == "long_short_sector":
+        s = _sector_demean(signal, sectors)
+        if neutralise == "beta":
+            s = _neutralise(s, group["beta"].to_numpy(dtype=np.float64), "beta")
+    else:
+        s = _neutralise(signal, group["beta"].to_numpy(dtype=np.float64), neutralise)
     order = np.argsort(-s)
     k = max(1, int(round(len(group) * quantile)))
     long_pos = order[:k]
@@ -171,6 +219,22 @@ def weights_for_date(
     beta_arr = group["beta"].to_numpy(dtype=np.float64)
     if mode == "long_only":
         w.iloc[long_pos] = 1.0 / k
+    elif mode == "long_short_sector":
+        # Each eligible sector carries equal long and short gross weight.
+        eligible = [sec for sec in np.unique(sectors)
+                    if sec != "OTHER" and int(np.sum(sectors == sec)) >= 4]
+        if not eligible:
+            return None
+        w[:] = 0.0
+        sector_budget = 1.0 / len(eligible)
+        for sec in eligible:
+            members = np.flatnonzero(sectors == sec)
+            sector_order = members[np.argsort(-s[members])]
+            sec_k = max(1, min(len(members) // 2, int(round(len(members) * quantile))))
+            long_pos, short_pos = sector_order[:sec_k], sector_order[-sec_k:]
+            per_name = sector_budget / sec_k
+            w.iloc[long_pos] += per_name
+            w.iloc[short_pos] -= per_name
     else:
         short_pos = order[-k:]
         w.iloc[long_pos] = 1.0 / k
@@ -189,7 +253,7 @@ def weights_for_date(
 # ADV / capacity
 # --------------------------------------------------------------------------- #
 def _symbol_file(data_dir: str, symbol: str) -> Optional[str]:
-    for name in (f"{symbol}.csv", f"{symbol}-EQ.csv"):
+    for name in (f"{symbol}-EQ.csv", f"{symbol}.csv"):
         path = os.path.join(data_dir, name)
         if os.path.exists(path):
             return path
@@ -306,6 +370,7 @@ def run_backtest(
     signal_kind: str = "calibrated",
     calendar: Optional[List[str]] = None,
     return_weights: bool = False,
+    sector_map: Optional[Dict[str, str]] = None,
 ) -> Dict[str, object]:
     """Non-overlapping `horizon`-day rebalanced cross-sectional portfolio."""
     p = panel.copy()
@@ -327,7 +392,7 @@ def run_backtest(
         g = groups.get(date)
         if g is None:
             continue
-        w = weights_for_date(g, g["signal"].to_numpy(dtype=np.float64), quantile, mode, neutralise)
+        w = weights_for_date(g, g["signal"].to_numpy(dtype=np.float64), quantile, mode, neutralise, sector_map)
         if w is None:
             continue
         realised = g.drop_duplicates("symbol").set_index("symbol")["y_raw"]
@@ -488,11 +553,28 @@ def signal_diagnostics(panel: pd.DataFrame, horizon: int, quantile: float = 0.2)
 # Report
 # --------------------------------------------------------------------------- #
 def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
-                 data_dir: str = DATA_CACHE_DIR, slippage_bps: float = 10.0) -> Dict[str, object]:
+                 data_dir: str = DATA_CACHE_DIR, slippage_bps: float = 10.0,
+                 fill_mode: str = "close", sector_map_path: Optional[str] = None) -> Dict[str, object]:
+    if sector_map_path is None:
+        candidate = os.path.join(data_dir, "sector_map.json")
+        sector_map_path = candidate if os.path.isfile(candidate) else None
+    sector_map: Dict[str, str] = {}
+    if sector_map_path:
+        with open(sector_map_path, "r", encoding="utf-8") as fh:
+            raw_map = json.load(fh)
+        sector_map = {str(k): str(v) for k, v in raw_map.items()}
     report: Dict[str, object] = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "cache": os.path.relpath(cache_path, REPO_ROOT),
-        "neutralisation": "cross-sectional demean + optional beta-neutral signal (no sector map in repo)",
+        "neutralisation": "within-sector demean with equal sector long/short weights and beta-neutral signal",
+        "sector_map": os.path.relpath(sector_map_path, REPO_ROOT) if sector_map_path else None,
+        "fill_mode": fill_mode,
+        "snapshot": {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "cache": os.path.relpath(cache_path, REPO_ROOT),
+            "fill_mode": fill_mode,
+            "sector_map": os.path.relpath(sector_map_path, REPO_ROOT) if sector_map_path else None,
+        },
         "signal": "q50 (out-of-fold median quantile, PIT walk-forward)",
         "benchmark": "equal-weight average of the same panel's h-day forward returns",
         "slippage_bps_per_side": slippage_bps,
@@ -507,7 +589,7 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
     }
 
     for h in horizons:
-        panel = load_oof_panel(cache_path, horizon=h)
+        panel = load_oof_panel(cache_path, horizon=h, fill_mode=fill_mode, data_dir=data_dir)
         dates = sorted(panel["date"].unique())
         calendar = dates[::h]
         ppy = TRADING_DAYS / float(h)
@@ -525,6 +607,9 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
                                slippage_bps=slippage_bps, signal_kind="q50", calendar=calendar)
         ls_fut = run_backtest(panel, h, quantile=0.2, mode="long_short_beta", instrument="futures",
                               slippage_bps=slippage_bps, signal_kind="q50", calendar=calendar)
+        ls_sector = run_backtest(panel, h, quantile=0.2, mode="long_short_sector", instrument="cash",
+                                 slippage_bps=slippage_bps, signal_kind="q50", calendar=calendar,
+                                 sector_map=sector_map)
 
         def _series(res):
             return align_series(res.get("series", []), calendar, fill=np.nan)
@@ -554,6 +639,14 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
                 "gross_metrics": ls_beta["gross_metrics"],
                 "alpha_beta": alpha_beta(_series(ls_beta), bench_arr, ppy),
             },
+            "long_short_sector_neutral": {
+                "metrics": ls_sector["metrics"],
+                "gross_metrics": ls_sector["gross_metrics"],
+                "alpha_beta": alpha_beta(_series(ls_sector), bench_arr, ppy),
+                "sector_coverage_pct": round(100.0 * sum(
+                    sector_map.get(str(symbol), "OTHER") != "OTHER"
+                    for symbol in panel["symbol"].unique()) / max(1, panel["symbol"].nunique()), 2),
+            },
             "long_short_futures": {"metrics": ls_fut["metrics"]},
             "capacity": capacity_estimate(long_only.get("weights", []), adv_lookup),
             "cost_sensitivity": sensitivity,
@@ -563,11 +656,11 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
         variant_series: Dict[str, np.ndarray] = {}
         for sig in ("q50", "calibrated", "lgb", "cat", "ridge"):
             for q in (0.1, 0.2, 0.3):
-                for mode in ("long_only", "long_short", "long_short_beta"):
+                for mode in ("long_only", "long_short", "long_short_beta", "long_short_sector"):
                     for neut in ("demean", "beta"):
                         res = run_backtest(panel, h, quantile=q, mode=mode, instrument="cash",
                                            slippage_bps=slippage_bps, neutralise=neut,
-                                           signal_kind=sig, calendar=calendar)
+                                           signal_kind=sig, calendar=calendar, sector_map=sector_map)
                         if not res.get("periods"):
                             continue
                         name = f"{sig}|q{q}|{mode}|{neut}"
@@ -600,11 +693,16 @@ def main() -> None:
     parser.add_argument("--slippage-bps", type=float, default=10.0)
     parser.add_argument("--cache", default=OOF_CACHE_PATH)
     parser.add_argument("--data-dir", default=DATA_CACHE_DIR)
+    parser.add_argument("--fill-mode", choices=["close", "next_open"], default="next_open")
+    default_sector_map = os.path.join(DATA_CACHE_DIR, "sector_map.json")
+    parser.add_argument("--sector-map", default=default_sector_map if os.path.isfile(default_sector_map) else None)
     parser.add_argument("--write-report", action="store_true")
     parser.add_argument("--out", default=REPORT_PATH)
     args = parser.parse_args()
 
-    report = build_report(args.horizons, args.cache, args.data_dir, args.slippage_bps)
+    report = build_report(args.horizons, args.cache, args.data_dir, args.slippage_bps,
+                          args.fill_mode, args.sector_map)
+    print(f"Fill mode: {report['fill_mode']} | sector map: {report['sector_map'] or 'none'}")
     print(json.dumps(report["cost_rates_bps"], indent=2))
     for h, block in report["horizons"].items():
         bm = block["benchmark_ew"]
@@ -630,6 +728,11 @@ def main() -> None:
         print(f"  LS beta-ntrl : net Sharpe {ls['metrics'].get('sharpe')} | "
               f"CAGR {ls['metrics'].get('cagr_pct')}% | beta {ls['alpha_beta'].get('beta')} | "
               f"alpha {ls['alpha_beta'].get('alpha_ann_pct')}% (t={ls['alpha_beta'].get('alpha_tstat')})")
+        sector_ls = block["long_short_sector_neutral"]
+        print(f"  LS sector-ntrl: net Sharpe {sector_ls['metrics'].get('sharpe')} | "
+              f"alpha {sector_ls['alpha_beta'].get('alpha_ann_pct')}% "
+              f"(t={sector_ls['alpha_beta'].get('alpha_tstat')}) | "
+              f"coverage {sector_ls.get('sector_coverage_pct')}%")
         print(f"  LS futures   : net Sharpe {fu.get('sharpe')} | CAGR {fu.get('cagr_pct')}% | "
               f"cost {fu.get('ann_cost_pct')}%/yr")
         print(f"  Capacity     : median Rs {block['capacity'].get('capacity_cr_median')} cr | "

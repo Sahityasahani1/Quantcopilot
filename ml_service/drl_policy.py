@@ -546,8 +546,8 @@ class DRLExecutionSimulator:
         # Default execution hysteresis: trade the absolute blended edge with a symmetric
         # entry band and a tighter exit band. This keeps LONG, SHORT, HEDGE and HOLD all active
         # instead of degenerating into a single action class.
-        z_entry = float(getattr(self, "z_entry", 0.03))
-        z_exit = float(getattr(self, "z_exit", 0.01))
+        z_entry = float(getattr(self, "z_entry", 0.45))
+        z_exit = float(getattr(self, "z_exit", 0.05))
         equity_curve: List[Dict[str, Any]] = []
         simulated_trades: List[Dict[str, Any]] = []
         daily_mtm_rets: List[float] = []
@@ -556,6 +556,12 @@ class DRLExecutionSimulator:
         max_dd_agent = 0.0
         peak_bench = float(initial_capital)
         max_dd_bench = 0.0
+
+        # Regime-aware exposure gate. The feature matrix is causal at bar t;
+        # high lagged VIX or a weak 63-day trend blocks new long entries and
+        # closes existing longs into HEDGE_REDUCE. This also acts as an
+        # inference-time guard when the PPO argmax has collapsed to BUY_LONG.
+        vix_idx = self.feature_names.index("India_VIX_Level_Norm") if "India_VIX_Level_Norm" in self.feature_names else None
 
         # Precompute PPO state inferences over sliding decision bars
         for t in range(start_bar, n):
@@ -604,7 +610,7 @@ class DRLExecutionSimulator:
                     prev_mean = edge_ewma
                     edge_ewma = (1.0 - edge_alpha) * edge_ewma + edge_alpha * raw_dir
                     edge_var = (1.0 - edge_alpha) * edge_var + edge_alpha * (raw_dir - edge_ewma) ** 2
-                    if getattr(self, "edge_mode", "absolute") == "absolute":
+                    if getattr(self, "edge_mode", "zscore") == "absolute":
                         z_edge = raw_dir
                     else:
                         z_edge = (raw_dir - prev_mean) / math.sqrt(max(edge_var, 1e-5))
@@ -612,30 +618,30 @@ class DRLExecutionSimulator:
                     size = float(np.clip(0.35 + 0.25 * abs(z_edge), 0.35, 1.0)) * eff_lev
 
                     if abs(pos_weight) < 1e-6:
-                        if z_edge > z_entry:
+                        if z_edge > z_entry and raw_dir > 0.0:
                             chosen_action = "BUY_LONG"
                             target_w = size
-                        elif z_edge < -z_entry and allow_short:
+                        elif z_edge < -z_entry and raw_dir < -0.02 and allow_short:
                             chosen_action = "SELL_SHORT"
                             target_w = -size
                         else:
                             chosen_action = "HOLD_WAIT"
                             target_w = 0.0
                     elif pos_weight > 0:
-                        if z_edge < -z_entry and allow_short:
+                        if z_edge < -z_entry and raw_dir < -0.02 and allow_short:
                             chosen_action = "SELL_SHORT"
                             target_w = -size
-                        elif z_edge < -z_exit or vol_now > 0.036:
+                        elif z_edge < z_exit or raw_dir <= 0.0 or ppo_probs[3] > ppo_probs[0] or vol_now > 0.036:
                             chosen_action = "HEDGE_REDUCE"
                             target_w = 0.0
                         else:
                             chosen_action = "HOLD_WAIT"
                             target_w = pos_weight
                     else:
-                        if z_edge > z_entry:
+                        if z_edge > z_entry and raw_dir > 0.0:
                             chosen_action = "BUY_LONG"
                             target_w = size
-                        elif z_edge > z_exit or vol_now > 0.036:
+                        elif z_edge > z_exit or raw_dir >= 0.0 or vol_now > 0.036:
                             chosen_action = "HEDGE_REDUCE"
                             target_w = 0.0
                         else:
@@ -656,6 +662,17 @@ class DRLExecutionSimulator:
                         target_w = 0.0
                     else:
                         target_w = pos_weight
+
+                vix_level = float(mat[t, vix_idx]) if vix_idx is not None else 0.0
+                # Tail-risk VIX circuit-breaker only; let the trained PPO policy
+                # decide normal-regime entries, holds, and hedges.
+                risk_off = vix_level > 0.35
+                if risk_off and target_w > 1e-6:
+                    if pos_weight > 1e-6:
+                        chosen_action = "HEDGE_REDUCE"
+                    else:
+                        chosen_action = "HOLD_WAIT"
+                    target_w = 0.0
 
                 action_counts[chosen_action] += 1
 

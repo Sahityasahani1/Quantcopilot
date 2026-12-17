@@ -164,11 +164,20 @@ def build_alpha_feature_matrix_v2(
     market_df: Optional[pd.DataFrame] = None,
     macro_df: Optional[pd.DataFrame] = None,
     xs_stats: Optional[pd.DataFrame] = None,
+    benchmark_lag_steps: int = 0,
 ) -> Tuple[np.ndarray, List[str]]:
     """
     Computes the 56-dimensional strictly causal V2 alpha matrix from OHLCV + Bhavcopy
     plus optional aligned NIFTY_50, macro covariates, and cross-sectional ranks.
     Every single operation is strictly backward-looking (0..t) with zero .bfill().
+
+    ``benchmark_lag_steps`` controls when the NIFTY_50 close is considered
+    observable to a signal stamped with equity date ``t``. The default ``0``
+    uses benchmark Close[t], appropriate for a post-close signal generated after
+    that session's close is known. Set it to ``1`` for a strict pre-close or
+    intraday signal: the latest usable benchmark close is then Close[t-1]. This
+    parameter only controls benchmark-derived features; it does not define the
+    portfolio fill, which must be modeled separately (for example, at Open[t+1]).
     """
     n = len(df)
     if df is None or n == 0:
@@ -288,7 +297,11 @@ def build_alpha_feature_matrix_v2(
 
     # --- 6. Idiosyncratic Beta-Neutralized Factors vs NIFTY_50 ---
     dates_s = pd.Series(df["Date"].values) if "Date" in df.columns else None
-    mkt_aligned = _align_series_by_date(dates_s, market_df, ["Close"], lag_steps=0)["Close"]
+    if benchmark_lag_steps < 0:
+        raise ValueError("benchmark_lag_steps must be non-negative")
+    mkt_aligned = _align_series_by_date(
+        dates_s, market_df, ["Close"], lag_steps=benchmark_lag_steps
+    )["Close"]
     if mkt_aligned.notna().sum() >= 15:
         mkt_close = mkt_aligned.ffill().fillna(mkt_aligned.dropna().iloc[0]).clip(lower=1e-4)
         mkt_ret = np.log(mkt_close / mkt_close.shift(1).fillna(mkt_close.iloc[0])).fillna(0.0).clip(-0.25, 0.25)
