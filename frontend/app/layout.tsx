@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Header } from "../components/Header";
-import { Sidebar } from "../components/Sidebar";
+import { AppShell } from "../components/AppShell";
 import { AuthGate } from "../components/AuthGate";
 
 export const metadata: Metadata = {
@@ -16,15 +15,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="bg-[#080A09] text-[#F2F0E8] min-h-screen flex flex-col antialiased selection:bg-[#0E6B50] selection:text-white font-sans">
+      <body className="flex h-dvh min-h-0 flex-col overflow-hidden bg-[#080A09] font-sans text-[#F2F0E8] antialiased selection:bg-[#0E6B50] selection:text-white">
         <AuthGate>
-          <Header />
-          <div className="flex flex-1 overflow-hidden">
-            <Sidebar />
-            <main className="flex-1 overflow-y-auto p-4 md:p-6 bg-[#080A09]">
-              {children}
-            </main>
-          </div>
+          <AppShell>{children}</AppShell>
         </AuthGate>
       </body>
     </html>

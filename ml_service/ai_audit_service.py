@@ -65,11 +65,14 @@ def load_symbol_history_df(symbol: str, tail_bars: int = 280) -> Optional[pd.Dat
         os.path.join(DATA_CACHE_DIR, f"{clean}-EQ.csv"),
         os.path.join(DATA_CACHE_DIR, f"{clean}.csv"),
     ]
-    if clean in ("NIFTY", "NIFTY 50", "NIFTY50"):
+    if clean in ("NIFTY", "NIFTY 50", "NIFTY50", "NIFTY_50"):
+        candidates.append(os.path.join(DATA_CACHE_DIR, "NIFTY_50.csv"))
         candidates.append(os.path.join(DATA_CACHE_DIR, "macro", "NIFTY.csv"))
     elif clean in ("BANKNIFTY", "NIFTYBANK"):
+        candidates.append(os.path.join(DATA_CACHE_DIR, "BANKNIFTY.csv"))
         candidates.append(os.path.join(DATA_CACHE_DIR, "macro", "BANKNIFTY.csv"))
     elif clean == "SENSEX":
+        candidates.append(os.path.join(DATA_CACHE_DIR, "SENSEX.csv"))
         candidates.append(os.path.join(DATA_CACHE_DIR, "macro", "SENSEX.csv"))
 
     for fp in candidates:

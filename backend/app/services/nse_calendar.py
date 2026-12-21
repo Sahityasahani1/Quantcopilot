@@ -116,6 +116,22 @@ class NSEHolidayCalendar:
             return False
         return self.get_holiday_name(dt) is None
 
+    def get_market_phase(self, now_ist: Optional[datetime] = None) -> str:
+        """Resolve the exchange session phase using India local wall time."""
+        now = now_ist.astimezone(IST_OFFSET) if now_ist else datetime.now(IST_OFFSET)
+        if not self.is_trading_day(now.date()):
+            return "CLOSED"
+        t = now.time()
+        if dtime(8, 30) <= t < dtime(9, 0):
+            return "PRE_SESSION_INIT"
+        if dtime(9, 0) <= t < dtime(9, 15):
+            return "PRE_OPEN"
+        if dtime(9, 15) <= t <= dtime(15, 30):
+            return "CONTINUOUS"
+        if dtime(15, 30) < t <= dtime(16, 0):
+            return "CLOSING_AND_FLUSH"
+        return "CLOSED"
+
     def previous_trading_day(self, dt: date) -> date:
         cur = dt
         while not self.is_trading_day(cur):

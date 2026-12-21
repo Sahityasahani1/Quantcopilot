@@ -119,15 +119,23 @@ services:
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: ${ENVIRONMENT:-development}
       DATA_STRICT_MODE: ${DATA_STRICT_MODE:-false}
-      FEED_MODE: ${FEED_MODE:-SIMULATOR}
+      FEED_MODE: ${FEED_MODE:-YAHOO}
       KITE_API_KEY: ${KITE_API_KEY:-}
       KITE_API_SECRET: ${KITE_API_SECRET:-}
       KITE_ACCESS_TOKEN: ${KITE_ACCESS_TOKEN:-}
       DHAN_CLIENT_ID: ${DHAN_CLIENT_ID:-}
       DHAN_ACCESS_TOKEN: ${DHAN_ACCESS_TOKEN:-}
       FEED_SYMBOLS: ${FEED_SYMBOLS:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK}
+      YAHOO_SYMBOLS: ${YAHOO_SYMBOLS:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,^NSEI,^NSEBANK,^BSESN}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_SERVER: timescaledb
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
     depends_on:
       redis:
+        condition: service_healthy
+      timescaledb:
         condition: service_healthy
 
   scheduler_worker:

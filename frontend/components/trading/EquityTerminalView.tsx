@@ -7,6 +7,7 @@ import {
   ISeriesApi, 
   ColorType, 
   CandlestickData, 
+  HistogramData,
   LineData,
   CrosshairMode,
   MouseEventParams
@@ -19,13 +20,17 @@ import {
   IndicatorConfig 
 } from "../../types/trading";
 import { 
+  aggregateLiveTick,
+  CandlePoint,
   computeAllIndicators, 
+  computeHeikinAshi,
+  formatChartTimeIST,
   SyncedIndicatorPoint, 
-  calculateEMAValues 
 } from "../../lib/indicators";
 import { getApiBaseUrl, getWsBaseUrl } from "../../lib/api";
 import { 
   ChartToolbar, 
+  ChartDrawingOverlay,
   IndicatorsSubPanel, 
   GrowwOverviewDrawer, 
   GoalMatcherDrawer, 
@@ -40,38 +45,37 @@ import {
   Check, 
   ChevronDown, 
   Maximize2, 
-  Camera, 
+  RefreshCw,
   CandlestickChart, 
   LineChart, 
   BarChart3, 
-  Cpu, 
-  Layers, 
   Table, 
-  Info, 
   Clock, 
   ShieldCheck, 
-  Target, 
-  ArrowUpRight, 
-  ArrowDownRight 
 } from "lucide-react";
 
 const NIFTY_EQUITIES = [
-  { symbol: "RELIANCE", name: "Reliance Industries", sector: "Energy", basePrice: 1313.10 },
-  { symbol: "TCS", name: "Tata Consultancy Services", sector: "IT", basePrice: 3890.40 },
-  { symbol: "HDFCBANK", name: "HDFC Bank Ltd", sector: "Banking", basePrice: 1720.50 },
-  { symbol: "INFY", name: "Infosys Ltd", sector: "IT", basePrice: 1845.20 },
-  { symbol: "ICICIBANK", name: "ICICI Bank Ltd", sector: "Banking", basePrice: 1245.80 },
-  { symbol: "SBIN", name: "State Bank of India", sector: "Banking", basePrice: 795.30 },
-  { symbol: "BHARTIARTL", name: "Bharti Airtel Ltd", sector: "Telecom", basePrice: 1680.00 },
-  { symbol: "ITC", name: "ITC Ltd", sector: "FMCG", basePrice: 475.60 },
-  { symbol: "LT", name: "Larsen & Toubro Ltd", sector: "Infrastructure", basePrice: 3520.00 },
-  { symbol: "TATAMOTORS", name: "Tata Motors Ltd", sector: "Auto", basePrice: 890.50 }
+  { symbol: "RELIANCE", name: "Reliance Industries", sector: "Energy" },
+  { symbol: "TCS", name: "Tata Consultancy Services", sector: "IT" },
+  { symbol: "HDFCBANK", name: "HDFC Bank Ltd", sector: "Banking" },
+  { symbol: "INFY", name: "Infosys Ltd", sector: "IT" },
+  { symbol: "ICICIBANK", name: "ICICI Bank Ltd", sector: "Banking" },
+  { symbol: "SBIN", name: "State Bank of India", sector: "Banking" },
+  { symbol: "BHARTIARTL", name: "Bharti Airtel Ltd", sector: "Telecom" },
+  { symbol: "ITC", name: "ITC Ltd", sector: "FMCG" },
+  { symbol: "LT", name: "Larsen & Toubro Ltd", sector: "Infrastructure" },
+  { symbol: "TATAMOTORS", name: "Tata Motors Ltd", sector: "Auto" }
 ];
 
 export const EquityTerminalView: React.FC = () => {
-  const { indianTickers } = usePortfolioStore();
+  const { indianTickers, selectedFnoSymbol, setSelectedFnoSymbol } = usePortfolioStore();
 
-  const [symbol, setSymbol] = useState<string>("RELIANCE");
+  const initialSym =
+    (selectedFnoSymbol || "RELIANCE")
+      .replace("-EQ", "")
+      .replace(/\s+\d+(?:\.\d+)?\s+(?:CE|PE|FUT)$/i, "")
+      .trim() || "RELIANCE";
+  const [symbol, setSymbol] = useState<string>(initialSym);
   const [timeframe, setTimeframe] = useState<"1m" | "5m" | "15m" | "1h" | "1D">("1D");
   const [chartType, setChartType] = useState<ChartType>("CANDLE");
 
@@ -88,11 +92,13 @@ export const EquityTerminalView: React.FC = () => {
     macd: true,
     volumeProfile: false
   });
+  const [showVolume, setShowVolume] = useState<boolean>(true);
 
   // Drawings & Tools
   const [activeTool, setActiveTool] = useState<DrawingToolType>("CURSOR");
   const [strokeColor, setStrokeColor] = useState<string>("#159570");
   const [strokeWidth, setStrokeWidth] = useState<number>(2);
+  const [drawings, setDrawings] = useState<ChartDrawingObject[]>([]);
 
   // Modals & Drawers
   const [isOverviewOpen, setIsOverviewOpen] = useState(false);
@@ -108,9 +114,16 @@ export const EquityTerminalView: React.FC = () => {
   const [showIndicatorMenu, setShowIndicatorMenu] = useState(false);
 
   // Raw Candles & Synchronized Indicators Data
-  const [rawCandles, setRawCandles] = useState<any[]>([]);
+  const [rawCandles, setRawCandles] = useState<CandlePoint[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyReloadKey, setHistoryReloadKey] = useState<number>(0);
+  const [livePrice, setLivePrice] = useState<number | null>(null);
+  const [feedStatus, setFeedStatus] = useState<"CONNECTING" | "LIVE" | "STALE" | "RECONNECTING">("CONNECTING");
+  const lastFeedTickRef = useRef<number>(0);
   const [syncedData, setSyncedData] = useState<SyncedIndicatorPoint[]>([]);
   const [timeMap, setTimeMap] = useState<Map<string | number, SyncedIndicatorPoint>>(new Map());
+  const timeMapRef = useRef<Map<string | number, SyncedIndicatorPoint>>(new Map());
 
   // Active Crosshair Hover State
   const [hoveredPoint, setHoveredPoint] = useState<SyncedIndicatorPoint | null>(null);
@@ -119,13 +132,20 @@ export const EquityTerminalView: React.FC = () => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<any> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const latestCandleRef = useRef<CandlePoint | null>(null);
+  const latestHaRef = useRef<CandlePoint | null>(null);
   const ema9SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbUpperSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbLowerSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const stSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
 
   // Container dimensions
-  const [chartWidth, setChartWidth] = useState<number>(1000);
+  const [chartDims, setChartDims] = useState<{ width: number; height: number }>({ width: 1000, height: 450 });
 
   // Latest point fallback
   const latestPoint = useMemo(() => {
@@ -134,35 +154,61 @@ export const EquityTerminalView: React.FC = () => {
 
   // Current display point (Hovered candle if active, else latest)
   const displayPoint = hoveredPoint || latestPoint;
+  const activePrice = livePrice ?? displayPoint?.close ?? indianTickers[symbol]?.price ?? 0;
 
-  // Fetch candle data and compute all indicators
+  // 1. Fetch candle data and compute all indicators ONLY on symbol/timeframe change
   useEffect(() => {
     let isDisposed = false;
     const cleanSym = symbol.replace("-EQ", "");
-    const limit = timeframe === "1D" ? 120 : (timeframe === "1h" ? 250 : 200);
+    const limit = timeframe === "1D" ? 365 : timeframe === "1h" ? 250 : timeframe === "15m" ? 200 : 160;
+
+    setIsLoadingHistory(true);
+    setHistoryError(null);
 
     fetch(`${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(cleanSym)}?timeframe=${timeframe}&limit=${limit}`)
-      .then((res) => res.json())
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} loading history for ${cleanSym}`);
+        }
+        return res.json();
+      })
       .then((data: CandlestickData[]) => {
-        if (isDisposed || !Array.isArray(data) || data.length === 0) return;
+        if (isDisposed) return;
+        if (!Array.isArray(data) || data.length === 0) {
+          setRawCandles([]);
+          setSyncedData([]);
+          timeMapRef.current = new Map();
+          setTimeMap(new Map());
+          setHistoryError(`No candle data available for ${cleanSym} (${timeframe}).`);
+          return;
+        }
 
         setRawCandles(data);
         const { points, timeMap: tMap } = computeAllIndicators(data);
         setSyncedData(points);
         setTimeMap(tMap);
+        timeMapRef.current = tMap;
+        latestCandleRef.current = { ...data[data.length - 1] };
+        setLivePrice(data[data.length - 1].close);
       })
       .catch((err) => {
-        console.error("Failed to fetch candle history:", err);
+        if (!isDisposed) {
+          setHistoryError(err?.message || "Failed to fetch candle history.");
+        }
+      })
+      .finally(() => {
+        if (!isDisposed) setIsLoadingHistory(false);
       });
 
     return () => {
       isDisposed = true;
     };
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, historyReloadKey]);
 
-  // Initialize and update Lightweight Charts
+  // 2. Initialize Chart & ResizeObserver once per chartType (no flicker or refetch on indicator toggle)
   useEffect(() => {
     if (!chartContainerRef.current) return;
+    let isDisposed = false;
 
     if (chartRef.current) {
       try { chartRef.current.remove(); } catch {}
@@ -172,7 +218,7 @@ export const EquityTerminalView: React.FC = () => {
     const container = chartContainerRef.current;
     const width = container.clientWidth || 1000;
     const height = container.clientHeight || 450;
-    setChartWidth(width);
+    setChartDims({ width, height });
 
     const chart = createChart(container, {
       width,
@@ -182,6 +228,9 @@ export const EquityTerminalView: React.FC = () => {
         textColor: "#A7ADA8",
         fontSize: 11,
         fontFamily: "var(--font-mono, monospace)"
+      },
+      localization: {
+        timeFormatter: formatChartTimeIST,
       },
       grid: {
         vertLines: { color: "rgba(255, 255, 255, 0.04)" },
@@ -206,7 +255,7 @@ export const EquityTerminalView: React.FC = () => {
       },
       rightPriceScale: {
         borderColor: "rgba(255, 255, 255, 0.08)",
-        scaleMargins: { top: 0.1, bottom: 0.15 }
+        scaleMargins: { top: 0.08, bottom: 0.2 }
       },
       timeScale: {
         borderColor: "rgba(255, 255, 255, 0.08)",
@@ -219,11 +268,7 @@ export const EquityTerminalView: React.FC = () => {
 
     let mainSeries: ISeriesApi<any>;
     if (chartType === "LINE") {
-      mainSeries = chart.addLineSeries({
-        color: "#42A77A",
-        lineWidth: 2,
-        priceLineVisible: true
-      });
+      mainSeries = chart.addLineSeries({ color: "#42A77A", lineWidth: 2, priceLineVisible: true });
     } else if (chartType === "AREA") {
       mainSeries = chart.addAreaSeries({
         topColor: "rgba(66, 167, 122, 0.3)",
@@ -243,110 +288,266 @@ export const EquityTerminalView: React.FC = () => {
 
     seriesRef.current = mainSeries;
 
-    // Moving average overlays
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+    });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    volumeSeriesRef.current = volumeSeries;
+
     try {
-      if (indicators.ema9) {
-        ema9SeriesRef.current = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, title: "EMA 9" });
-      }
-      if (indicators.ema20) {
-        ema20SeriesRef.current = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1, title: "EMA 20" });
-      }
-      if (indicators.ema50) {
-        ema50SeriesRef.current = chart.addLineSeries({ color: "#a855f7", lineWidth: 1, title: "EMA 50" });
-      }
-      if (indicators.ema200) {
-        ema200SeriesRef.current = chart.addLineSeries({ color: "#f43f5e", lineWidth: 2, title: "SMA 200" });
-      }
+      ema9SeriesRef.current = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema20SeriesRef.current = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema50SeriesRef.current = chart.addLineSeries({ color: "#a855f7", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema200SeriesRef.current = chart.addLineSeries({ color: "#f43f5e", lineWidth: 2, visible: false, priceLineVisible: false });
+      bbUpperSeriesRef.current = chart.addLineSeries({ color: "rgba(148, 163, 184, 0.65)", lineWidth: 1, lineStyle: 2, visible: false, priceLineVisible: false });
+      bbLowerSeriesRef.current = chart.addLineSeries({ color: "rgba(148, 163, 184, 0.65)", lineWidth: 1, lineStyle: 2, visible: false, priceLineVisible: false });
+      vwapSeriesRef.current = chart.addLineSeries({ color: "#C8A96B", lineWidth: 2, visible: false, priceLineVisible: false });
+      stSeriesRef.current = chart.addLineSeries({ color: "#159570", lineWidth: 2, visible: false, priceLineVisible: false });
     } catch {}
 
-    // Populate series data
-    if (rawCandles.length > 0) {
-      if (chartType === "LINE" || chartType === "AREA") {
-        const lineData: LineData[] = rawCandles.map((c) => ({ time: c.time, value: c.close }));
-        mainSeries.setData(lineData);
-      } else {
-        mainSeries.setData(rawCandles);
-      }
-
-      const closes = rawCandles.map((c) => c.close);
-      if (indicators.ema9 && ema9SeriesRef.current) {
-        const ema9 = calculateEMAValues(closes, 9).map((v, i) => ({ time: rawCandles[i].time, value: v }));
-        ema9SeriesRef.current.setData(ema9);
-      }
-      if (indicators.ema20 && ema20SeriesRef.current) {
-        const ema20 = calculateEMAValues(closes, 20).map((v, i) => ({ time: rawCandles[i].time, value: v }));
-        ema20SeriesRef.current.setData(ema20);
-      }
-      if (indicators.ema50 && ema50SeriesRef.current) {
-        const ema50 = calculateEMAValues(closes, 50).map((v, i) => ({ time: rawCandles[i].time, value: v }));
-        ema50SeriesRef.current.setData(ema50);
-      }
-      if (indicators.ema200 && ema200SeriesRef.current) {
-        const ema200 = calculateEMAValues(closes, Math.min(200, closes.length)).map((v, i) => ({ time: rawCandles[i].time, value: v }));
-        ema200SeriesRef.current.setData(ema200);
-      }
-
-      try {
-        chart.timeScale().fitContent();
-      } catch {}
-    }
-
-    // Subscribe to crosshair move for EXACT MATCHING with equity indicators
     chart.subscribeCrosshairMove((param: MouseEventParams) => {
-      if (!param || !param.time) {
+      if (isDisposed || !param || !param.time) {
         setHoveredPoint(null);
         return;
       }
-
-      // Look up point from timeMap
-      const pt = timeMap.get(param.time as any) || timeMap.get(String(param.time));
+      const pt = timeMapRef.current.get(param.time as any) || timeMapRef.current.get(String(param.time));
       if (pt) {
         setHoveredPoint(pt);
-      } else if (param.seriesData && mainSeries) {
-        const d = param.seriesData.get(mainSeries) as any;
-        if (d && "close" in d) {
-          // Fallback matching
-          const matched = syncedData.find((p) => p.time === param.time || Math.abs(p.close - d.close) < 0.01);
-          setHoveredPoint(matched || null);
-        }
       }
     });
 
-    // Resize observer
     const handleResize = () => {
+      if (isDisposed) return;
       if (chartContainerRef.current && chartRef.current) {
         const w = chartContainerRef.current.clientWidth;
         const h = chartContainerRef.current.clientHeight;
         if (w > 0 && h > 0) {
           chartRef.current.applyOptions({ width: w, height: h });
-          setChartWidth(w);
+          setChartDims({ width: w, height: h });
         }
       }
     };
     window.addEventListener("resize", handleResize);
 
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && chartContainerRef.current) {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(chartContainerRef.current);
+    }
+
     return () => {
+      isDisposed = true;
       window.removeEventListener("resize", handleResize);
+      if (resizeObserver) {
+        try { resizeObserver.disconnect(); } catch {}
+      }
       try { chart.remove(); } catch {}
       chartRef.current = null;
       seriesRef.current = null;
+      volumeSeriesRef.current = null;
       ema9SeriesRef.current = null;
       ema20SeriesRef.current = null;
       ema50SeriesRef.current = null;
       ema200SeriesRef.current = null;
+      bbUpperSeriesRef.current = null;
+      bbLowerSeriesRef.current = null;
+      vwapSeriesRef.current = null;
+      stSeriesRef.current = null;
     };
-  }, [rawCandles, chartType, indicators, timeMap]);
+  }, [chartType]);
+
+  // 3. Populate series & toggle overlays instantaneously
+  useEffect(() => {
+    if (!chartRef.current || !seriesRef.current || rawCandles.length === 0) return;
+    try {
+      if (chartType === "LINE" || chartType === "AREA") {
+        seriesRef.current.setData(rawCandles.map((c) => ({ time: c.time, value: c.close })));
+      } else if (chartType === "HEIKIN_ASHI") {
+        const ha = computeHeikinAshi(rawCandles);
+        latestHaRef.current = ha.length > 0 ? { ...ha[ha.length - 1] } : null;
+        seriesRef.current.setData(ha);
+      } else {
+        latestHaRef.current = null;
+        seriesRef.current.setData(rawCandles);
+      }
+
+      if (volumeSeriesRef.current) {
+        volumeSeriesRef.current.applyOptions({ visible: showVolume });
+        if (showVolume) {
+          volumeSeriesRef.current.setData(
+            rawCandles.map((c) => ({
+              time: c.time,
+              value: c.volume || 0,
+              color: c.close >= c.open ? "rgba(66, 167, 122, 0.35)" : "rgba(196, 93, 98, 0.35)",
+            })) as HistogramData[]
+          );
+        }
+      }
+
+      const syncLine = (ref: React.MutableRefObject<ISeriesApi<"Line"> | null>, visible: boolean, extract: (pt: SyncedIndicatorPoint) => number) => {
+        if (!ref.current) return;
+        ref.current.applyOptions({ visible });
+        if (visible && syncedData.length > 0) {
+          ref.current.setData(syncedData.map((pt) => ({ time: pt.time, value: extract(pt) })));
+        }
+      };
+
+      syncLine(ema9SeriesRef, indicators.ema9, (p) => p.ema9);
+      syncLine(ema20SeriesRef, indicators.ema20, (p) => p.ema20);
+      syncLine(ema50SeriesRef, indicators.ema50, (p) => p.ema50);
+      syncLine(ema200SeriesRef, indicators.ema200, (p) => p.sma200);
+      syncLine(bbUpperSeriesRef, indicators.bollingerBands, (p) => p.bbUpper);
+      syncLine(bbLowerSeriesRef, indicators.bollingerBands, (p) => p.bbLower);
+      syncLine(vwapSeriesRef, indicators.vwap, (p) => p.vwap);
+      syncLine(stSeriesRef, indicators.supertrend, (p) => p.supertrend);
+
+      chartRef.current.timeScale().fitContent();
+    } catch {}
+  }, [rawCandles, syncedData, chartType, indicators, showVolume]);
+
+  // 4. Live WebSocket ticks for Equity Terminal
+  useEffect(() => {
+    let isDisposed = false;
+    const ws = new WebSocket(`${getWsBaseUrl()}/ws/live-feed`);
+
+    ws.onopen = () => {
+      setFeedStatus("CONNECTING");
+      ws.send(JSON.stringify({ action: "subscribe", symbols: [symbol] }));
+    };
+    ws.onclose = () => setFeedStatus("RECONNECTING");
+    ws.onerror = () => setFeedStatus("RECONNECTING");
+
+    ws.onmessage = (event) => {
+      if (isDisposed) return;
+      try {
+        const msg = JSON.parse(event.data);
+        if (!msg) return;
+        if (msg.type === "BAR") {
+          lastFeedTickRef.current = Date.now();
+          setFeedStatus("LIVE");
+        }
+        if (msg.type === "BAR" && msg.timeframe === timeframe &&
+            String(msg.symbol || "").replace("-EQ", "").trim().toUpperCase() === symbol.replace("-EQ", "").trim().toUpperCase()) {
+          const bar: CandlePoint = { time: Number(msg.time) as any, open: Number(msg.open), high: Number(msg.high), low: Number(msg.low), close: Number(msg.close) };
+          latestCandleRef.current = bar;
+          seriesRef.current?.update(bar);
+          setLivePrice(bar.close);
+          return;
+        }
+        if (msg.type !== "TICK") return;
+        lastFeedTickRef.current = Date.now();
+        setFeedStatus(msg.ticker?.is_simulated ? "CONNECTING" : "LIVE");
+        const targetSym = symbol.replace("-EQ", "").trim().toUpperCase();
+        const msgSym = (msg.symbol || "").replace("-EQ", "").trim().toUpperCase();
+        const msgClean = (msg.symbol_clean || "").replace("-EQ", "").trim().toUpperCase();
+        if (targetSym !== msgSym && targetSym !== msgClean) return;
+
+        const tickPrice: number | null = msg.ticker ? msg.ticker.price : (msg.candle ? msg.candle.close : null);
+        if (tickPrice == null || !seriesRef.current || !latestCandleRef.current) return;
+
+        const intervalSec =
+          timeframe === "1m" ? 60 : timeframe === "5m" ? 300 : timeframe === "15m" ? 900 : timeframe === "1h" ? 3600 : 86400;
+        const nextRaw = aggregateLiveTick(latestCandleRef.current, tickPrice, intervalSec, timeframe === "1D");
+        latestCandleRef.current = nextRaw;
+        setLivePrice(nextRaw.close);
+
+        if (chartType === "LINE" || chartType === "AREA") {
+          seriesRef.current.update({ time: nextRaw.time, value: nextRaw.close });
+        } else if (chartType === "HEIKIN_ASHI") {
+          const prevHa = latestHaRef.current || nextRaw;
+          const haClose = (nextRaw.open + nextRaw.high + nextRaw.low + nextRaw.close) / 4;
+          const haOpen = nextRaw.time > prevHa.time ? (prevHa.open + prevHa.close) / 2 : prevHa.open;
+          const haBar: CandlePoint = {
+            time: nextRaw.time,
+            open: Number(haOpen.toFixed(2)),
+            high: Number(Math.max(nextRaw.high, haOpen, haClose).toFixed(2)),
+            low: Number(Math.min(nextRaw.low, haOpen, haClose).toFixed(2)),
+            close: Number(haClose.toFixed(2)),
+          };
+          latestHaRef.current = haBar;
+          seriesRef.current.update(haBar);
+        } else {
+          seriesRef.current.update(nextRaw);
+        }
+      } catch {}
+    };
+
+    return () => {
+      isDisposed = true;
+      try { ws.close(); } catch {}
+    };
+  }, [symbol, timeframe, chartType]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (lastFeedTickRef.current && Date.now() - lastFeedTickRef.current > 10_000) setFeedStatus("STALE");
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 5. Keyboard shortcuts: / opens symbol search, Esc resets tool & menus, F fits chart
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (e.key === "Escape") {
+        setActiveTool("CURSOR");
+        setShowSymbolDropdown(false);
+        setShowChartTypeMenu(false);
+        setShowIndicatorMenu(false);
+        return;
+      }
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setShowSymbolDropdown(true);
+      } else if (e.key === "f" || e.key === "F") {
+        chartRef.current?.timeScale().fitContent();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Build searchable catalog from live indianTickers + NIFTY_EQUITIES fallback
+  const allEquities = useMemo(() => {
+    const map = new Map<string, { symbol: string; name: string; sector: string }>();
+    for (const eq of NIFTY_EQUITIES) {
+      map.set(eq.symbol, eq);
+    }
+    for (const t of Object.values(indianTickers)) {
+      const clean = (t.symbol || "").replace("-EQ", "").trim().toUpperCase();
+      if (!clean) continue;
+      if (!map.has(clean)) {
+        map.set(clean, {
+          symbol: clean,
+          name: t.company_name || clean,
+          sector: t.sector || "NSE",
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+  }, [indianTickers]);
 
   // Filtered equities list
   const filteredEquities = useMemo(() => {
-    if (!symbolFilter) return NIFTY_EQUITIES;
-    return NIFTY_EQUITIES.filter(
+    if (!symbolFilter) return allEquities;
+    const q = symbolFilter.toLowerCase();
+    return allEquities.filter(
       (e) =>
-        e.symbol.toLowerCase().includes(symbolFilter.toLowerCase()) ||
-        e.name.toLowerCase().includes(symbolFilter.toLowerCase()) ||
-        e.sector.toLowerCase().includes(symbolFilter.toLowerCase())
+        e.symbol.toLowerCase().includes(q) ||
+        e.name.toLowerCase().includes(q) ||
+        e.sector.toLowerCase().includes(q)
     );
-  }, [symbolFilter]);
+  }, [allEquities, symbolFilter]);
+
+  const handleZoomRange = (bars: number) => {
+    if (!chartRef.current || rawCandles.length === 0) return;
+    chartRef.current.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, rawCandles.length - bars),
+      to: rawCandles.length - 1,
+    });
+  };
 
   const toggleIndicator = (key: keyof IndicatorConfig) => {
     setIndicators((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -396,6 +597,7 @@ export const EquityTerminalView: React.FC = () => {
                       key={item.symbol}
                       onClick={() => {
                         setSymbol(item.symbol);
+                        setSelectedFnoSymbol(item.symbol);
                         setShowSymbolDropdown(false);
                       }}
                       className={`w-full text-left px-2.5 py-1.5 rounded-sm text-xs flex items-center justify-between transition-colors ${
@@ -450,6 +652,7 @@ export const EquityTerminalView: React.FC = () => {
               <div className="absolute left-0 top-full mt-1 w-36 bg-[#161C19] border border-white/[0.08] rounded-sm p-1 shadow-2xl z-40 space-y-0.5">
                 {[
                   { id: "CANDLE", label: "Candlestick" },
+                  { id: "HEIKIN_ASHI", label: "Heikin Ashi" },
                   { id: "LINE", label: "Line Chart" },
                   { id: "AREA", label: "Area/Mountain" }
                 ].map((c) => (
@@ -493,7 +696,10 @@ export const EquityTerminalView: React.FC = () => {
                   { key: "ema9" as const, label: "EMA 9 (Fast Trend)", color: "#38bdf8" },
                   { key: "ema20" as const, label: "EMA 20 (Momentum)", color: "#fbbf24" },
                   { key: "ema50" as const, label: "EMA 50 (Major)", color: "#a855f7" },
-                  { key: "ema200" as const, label: "SMA 200 (Long Term)", color: "#f43f5e" }
+                  { key: "ema200" as const, label: "SMA 200 (Long Term)", color: "#f43f5e" },
+                  { key: "bollingerBands" as const, label: "Bollinger Bands (20, 2σ)", color: "#94a3b8" },
+                  { key: "vwap" as const, label: "Session VWAP", color: "#C8A96B" },
+                  { key: "supertrend" as const, label: "SuperTrend (10, 3)", color: "#159570" }
                 ].map((ind) => (
                   <button
                     key={ind.key}
@@ -617,6 +823,77 @@ export const EquityTerminalView: React.FC = () => {
         </div>
       </div>
 
+      {/* Quick-Access Overlay, Zoom & Reset Strip */}
+      <div className="flex flex-wrap items-center justify-between px-3 py-1 bg-[#111614] border-b border-white/[0.065] text-[10px] font-mono shrink-0 gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-[#68716C] mr-1">QUICK OVERLAYS:</span>
+          {(
+            [
+              { key: "ema9" as const, label: "EMA9", color: "#38bdf8" },
+              { key: "ema20" as const, label: "EMA20", color: "#fbbf24" },
+              { key: "ema200" as const, label: "SMA200", color: "#f43f5e" },
+              { key: "bollingerBands" as const, label: "BB(20)", color: "#94a3b8" },
+              { key: "vwap" as const, label: "VWAP", color: "#C8A96B" },
+              { key: "supertrend" as const, label: "SuperTrend", color: "#159570" },
+              { key: "rsi" as const, label: "RSI", color: "#C8A96B" },
+              { key: "macd" as const, label: "MACD", color: "#42A77A" },
+            ]
+          ).map((item) => (
+            <button
+              key={item.key}
+              onClick={() => toggleIndicator(item.key)}
+              className={`px-2 py-0.5 rounded-sm border transition-colors flex items-center gap-1 ${
+                indicators[item.key]
+                  ? "bg-[#161C19] text-[#F2F0E8] border-[#159570]/50"
+                  : "bg-[#0C100F] text-[#68716C] border-white/[0.05] hover:text-[#A7ADA8]"
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <button
+            onClick={() => setShowVolume((v) => !v)}
+            className={`px-2 py-0.5 rounded-sm border transition-colors ${
+              showVolume
+                ? "bg-[#161C19] text-[#F2F0E8] border-[#159570]/50"
+                : "bg-[#0C100F] text-[#68716C] border-white/[0.05] hover:text-[#A7ADA8]"
+            }`}
+          >
+            VOL
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {timeframe === "1D" && (
+            <>
+              {[
+                { label: "1M", bars: 22 },
+                { label: "3M", bars: 66 },
+                { label: "6M", bars: 130 },
+                { label: "1Y", bars: 253 },
+              ].map((z) => (
+                <button
+                  key={z.label}
+                  onClick={() => handleZoomRange(z.bars)}
+                  className="px-1.5 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.06] text-[#A7ADA8] hover:text-[#F2F0E8] hover:border-white/[0.15]"
+                >
+                  {z.label}
+                </button>
+              ))}
+            </>
+          )}
+          <button
+            onClick={() => chartRef.current?.timeScale().fitContent()}
+            title="Reset zoom & fit all candles (Shortcut: F)"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.08] text-[#42A77A] hover:bg-[#159570]/15"
+          >
+            <Maximize2 className="h-3 w-3" />
+            <span>Fit (F)</span>
+          </button>
+        </div>
+      </div>
+
       {/* Main Workspace Area */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left Floating Drawing & Tool Bar */}
@@ -628,8 +905,8 @@ export const EquityTerminalView: React.FC = () => {
             setStrokeColor={setStrokeColor}
             strokeWidth={strokeWidth}
             setStrokeWidth={setStrokeWidth}
-            onUndo={() => {}}
-            onClear={() => {}}
+            onUndo={() => setDrawings((prev) => prev.slice(0, -1))}
+            onClear={() => setDrawings([])}
             onOpenGoalMatcher={() => setIsGoalMatcherOpen(true)}
             onOpenOverview={() => setIsOverviewOpen(true)}
             onOpenOrderModal={() => setIsOrderModalOpen(true)}
@@ -641,13 +918,57 @@ export const EquityTerminalView: React.FC = () => {
           {/* Candlestick Canvas Container */}
           <div className="flex-1 w-full relative">
             <div ref={chartContainerRef} className="absolute inset-0 w-full h-full" />
+            <div className={`absolute right-3 top-3 z-20 rounded-sm border px-2 py-1 text-[10px] font-mono font-semibold ${feedStatus === "LIVE" ? "border-[#42A77A]/40 bg-[#111614]/90 text-[#42A77A]" : feedStatus === "STALE" || feedStatus === "RECONNECTING" ? "border-[#C45D62]/40 bg-[#111614]/90 text-[#C45D62]" : "border-[#D3A84C]/40 bg-[#111614]/90 text-[#D3A84C]"}`}>
+              {feedStatus === "LIVE" ? "LIVE" : feedStatus === "STALE" ? "STALE >10s" : feedStatus === "RECONNECTING" ? "RECONNECTING" : "CONNECTING"}
+            </div>
+
+            {isLoadingHistory && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0C100F]/65 backdrop-blur-[1px] pointer-events-none">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded bg-[#161C19] border border-white/[0.08] text-xs text-[#A7ADA8]">
+                  <RefreshCw className="h-3.5 w-3.5 text-[#159570] animate-spin" />
+                  <span>Loading {symbol} ({timeframe})...</span>
+                </div>
+              </div>
+            )}
+
+            {historyError && !isLoadingHistory && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0C100F]/85">
+                <div className="flex flex-col items-center gap-2 px-4 py-3 rounded bg-[#161C19] border border-[#C45D62]/40 text-xs text-[#F2F0E8]">
+                  <span className="text-[#C45D62] font-semibold">{historyError}</span>
+                  <button
+                    onClick={() => setHistoryReloadKey((k) => k + 1)}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#159570] hover:bg-[#0E6B50] text-xs font-sans font-semibold"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Retry Feed</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <ChartDrawingOverlay
+              activeTool={activeTool}
+              setActiveTool={setActiveTool}
+              strokeColor={strokeColor}
+              strokeWidth={strokeWidth}
+              drawings={drawings}
+              setDrawings={setDrawings}
+              currentSpotPrice={activePrice}
+              prediction={null}
+              width={chartDims.width}
+              height={chartDims.height}
+              onTradePattern={(side) => {
+                setOrderSide(side);
+                setIsOrderModalOpen(true);
+              }}
+            />
           </div>
 
           {/* Synchronized RSI and MACD Indicator Sub-Panel */}
           <IndicatorsSubPanel
             indicators={indicators}
             onCloseIndicator={(k) => setIndicators((prev) => ({ ...prev, [k]: false }))}
-            width={chartWidth}
+            width={chartDims.width}
             data={syncedData}
             hoveredPoint={hoveredPoint}
             onHoverIndex={(idx) => {
@@ -732,7 +1053,7 @@ export const EquityTerminalView: React.FC = () => {
       {/* Modals & Drawers */}
       <GrowwOverviewDrawer
         symbol={symbol}
-        currentPrice={displayPoint ? displayPoint.close : 1313.10}
+        currentPrice={activePrice}
         isOpen={isOverviewOpen}
         onClose={() => setIsOverviewOpen(false)}
         onOpenOrderModal={(side) => {
@@ -743,7 +1064,7 @@ export const EquityTerminalView: React.FC = () => {
 
       <GoalMatcherDrawer
         symbol={symbol}
-        currentPrice={displayPoint ? displayPoint.close : 1313.10}
+        currentPrice={activePrice}
         prediction={null}
         onApplyPrediction={() => {}}
         isOpen={isGoalMatcherOpen}
@@ -752,7 +1073,7 @@ export const EquityTerminalView: React.FC = () => {
 
       <OrderExecutionModal
         symbol={symbol}
-        currentPrice={displayPoint ? displayPoint.close : 1313.10}
+        currentPrice={activePrice}
         initialSide={orderSide}
         isOpen={isOrderModalOpen}
         onClose={() => setIsOrderModalOpen(false)}

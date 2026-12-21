@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import torch
 
 from ml_service.drl_policy import DeepRLTradingAgent
 from ml_service.ensemble_forecaster import HeterogeneousEnsemble
 from ml_service.feature_engine_v2 import ALPHA_FEATURE_NAMES_V2
 from ml_service.targets import compute_label_uniqueness_weights
+from ml_service.tune_and_train import _build_tactical_target_weights
 from ml_service.validation import compute_pbo
 
 
@@ -74,6 +76,26 @@ def test_pbo_ignores_non_finite_returns() -> None:
     assert np.isfinite(dirty["pbo"])
     assert abs(dirty["pbo"] - clean["pbo"]) < 0.15
     assert dirty["pbo"] < 0.5
+
+
+def test_tactical_long_only_weights_do_not_include_short_positions() -> None:
+    n = 20
+    panel = pd.DataFrame({
+        "Date": ["2026-01-02"] * n,
+        "Symbol": [f"S{i:02d}" for i in range(n)],
+        "p1": np.arange(n, dtype=np.float64),
+        "p5": np.arange(n, dtype=np.float64),
+        "p20": np.arange(n, dtype=np.float64),
+        "vix_norm": np.zeros(n, dtype=np.float64),
+        "sigma_t": np.full(n, 0.015, dtype=np.float64),
+    })
+
+    long_only = _build_tactical_target_weights(panel, long_only=True)
+    long_short = _build_tactical_target_weights(panel, long_only=False)
+
+    assert (long_only["w_day"] >= 0.0).all()
+    assert (long_only["w_day"] > 0.0).any()
+    assert (long_short["w_day"] < 0.0).any()
 
 
 def test_ensemble_accepts_per_horizon_uniqueness_weights() -> None:

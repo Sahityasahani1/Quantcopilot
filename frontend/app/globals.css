@@ -5,6 +5,16 @@
 :root {
   --background: #080A09;
   --foreground: #F2F0E8;
+  --surface-shell: #0C100F;
+  --surface-panel: #111614;
+  --surface-raised: #161C19;
+  --border-subtle: rgba(255,  255, 255, 0.08);
+  --text-muted: #A7ADA8;
+  --text-subtle: #68716C;
+  --accent: #159570;
+  --positive: #42A77A;
+  --negative: #C45D62;
+  --warning: #B89655;
 }
 
 body {
@@ -13,6 +23,30 @@ body {
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overflow-x: hidden;
   letter-spacing: -0.011em;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+input,
+select,
+textarea {
+  color-scheme: dark;
 }
 
 /* Tabular figures for numerical precision in financial tables */

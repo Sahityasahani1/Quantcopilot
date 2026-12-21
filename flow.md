@@ -439,6 +439,11 @@ flowchart LR
 4. **PyTorch GAT Forward Pass**: Passes features and adjacency through `MarketContagionGAT`, computing individual asset risk scores, centralities, sector contagion vulnerabilities, and the global systemic risk index (`overall_system_risk`).
 5. **Caching & Telemetry Delivery**: Caches output in `gnn_correlation_payload.json` and memory; FastAPI endpoint `GET /api/v1/portfolio/risk/gnn-metrics` serves payload to the frontend, rendering the real-time **DAILY GNN SYSTEM RISK** badge in the workstation header.
 
+### Sub-Flow J: Automated IST Bar Aggregation & Live Shadow-Trading Parity
+1. **Live Tick-to-Bar Aggregation**: `ml_service/bar_builder.py` (`MultiTimeframeBarBuilder`) aggregates incoming broker/Yahoo ticks into IST-aligned `1m`, `5m`, `15m`, `1h`, and `1D` OHLCV + OI bars, flushing completed candles into TimescaleDB (`intraday_bars`) and publishing updates over Redis.
+2. **Scoped Chart Rendering**: `TradingTerminal.tsx` and `EquityTerminalView.tsx` consume live ticks via `aggregateLiveTick` and `computeHeikinAshi` with zero chart-instance teardown on indicator toggles (`EMA`, `SMA 200`, `Bollinger Bands`, `Session VWAP`, `SuperTrend`).
+3. **EOD-to-Next-Open Shadow Parity**: `backend/app/services/shadow_runner.py` (`ShadowParityService`) snapshots EOD optimizer weights (`portfolio_optimizer.py`), routes next-open orders via `OrderService` + `PaperBrokerAdapter`, and reconciles daily implementation shortfall (`<= 15 bps`) and rolling correlation (`>= 0.95`) in `shadow_parity_daily` before permitting live broker routing.
+
 ---
 
 ## 10. Operational Flow Quiz & Self-Verification Checks

@@ -19,6 +19,7 @@ import {
   Activity
 } from "lucide-react";
 import { getApiBaseUrl, getWsBaseUrl } from "../lib/api";
+import { calculateEMAValues, calculateVWAP } from "../lib/indicators";
 import { LiveTickPrice } from "./common/LiveTickPrice";
 import { 
   createChart, 
@@ -27,6 +28,7 @@ import {
   ColorType, 
   CandlestickData, 
   HistogramData, 
+  LineData,
   CrosshairMode,
   MouseEventParams
 } from "lightweight-charts";
@@ -63,6 +65,8 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
   onOpenInTradingDesk
 }) => {
   const [range, setRange] = useState<"1M" | "3M" | "6M" | "1Y" | "ALL">("1Y");
+  const [showEma20, setShowEma20] = useState<boolean>(true);
+  const [showVwap, setShowVwap] = useState<boolean>(false);
   const [livePrice, setLivePrice] = useState<number>(
     initialLtp || (candles.length > 0 ? candles[candles.length - 1].close_price : 1000)
   );
@@ -81,6 +85,8 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const latestCandleRef = useRef<any>(null);
 
   // Filter candles by selected range
@@ -157,9 +163,14 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
       scaleMargins: { top: 0.8, bottom: 0 }
     });
 
+    const ema20Series = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1, visible: showEma20, priceLineVisible: false });
+    const vwapSeries = chart.addLineSeries({ color: "#C8A96B", lineWidth: 2, visible: showVwap, priceLineVisible: false });
+
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
     volumeSeriesRef.current = volumeSeries;
+    ema20SeriesRef.current = ema20Series;
+    vwapSeriesRef.current = vwapSeries;
 
     // Load data
     const chartCandleData: CandlestickData[] = filteredCandles.map(c => ({
@@ -179,6 +190,20 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
     if (chartCandleData.length > 0) {
       candleSeries.setData(chartCandleData);
       volumeSeries.setData(chartVolumeData);
+      const closes = filteredCandles.map((c) => c.close_price);
+      const emaVals = calculateEMAValues(closes, 20);
+      ema20Series.setData(filteredCandles.map((c, idx) => ({ time: c.date as any, value: Number(emaVals[idx].toFixed(2)) })) as LineData[]);
+      const vwapVals = calculateVWAP(
+        filteredCandles.map((c) => ({
+          time: c.date,
+          open: c.open_price,
+          high: c.high_price,
+          low: c.low_price,
+          close: c.close_price,
+          volume: c.volume,
+        }))
+      );
+      vwapSeries.setData(filteredCandles.map((c, idx) => ({ time: c.date as any, value: Number(vwapVals[idx].toFixed(2)) })) as LineData[]);
       latestCandleRef.current = { ...chartCandleData[chartCandleData.length - 1] };
       chart.timeScale().fitContent();
     }
@@ -219,6 +244,7 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
 
     // WebSocket real-time micro-price tick updates
     const ws = new WebSocket(`${getWsBaseUrl()}/ws/live-feed`);
+    ws.onopen = () => ws.send(JSON.stringify({ action: "subscribe", symbols: [symbol] }));
     ws.onmessage = (event) => {
       if (isDisposed) return;
       try {
@@ -265,8 +291,15 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      ema20SeriesRef.current = null;
+      vwapSeriesRef.current = null;
     };
   }, [filteredCandles, symbol]);
+
+  useEffect(() => {
+    ema20SeriesRef.current?.applyOptions({ visible: showEma20 });
+    vwapSeriesRef.current?.applyOptions({ visible: showVwap });
+  }, [showEma20, showVwap]);
 
   return (
     <div className="space-y-4 font-mono select-none">
@@ -333,8 +366,33 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
           </div>
         )}
 
-        {/* Range Selector */}
-        <div className="flex items-center space-x-1 bg-[#111614] border border-white/[0.065] p-0.5 rounded-sm">
+        {/* Quick Overlays + Range Selector + Fit */}
+        <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1">
+            <button
+              onClick={() => setShowEma20((v) => !v)}
+              className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm border transition-colors ${
+                showEma20 ? "bg-[#161C19] text-[#fbbf24] border-[#fbbf24]/40" : "bg-[#111614] text-[#68716C] border-white/[0.065]"
+              }`}
+            >
+              EMA20
+            </button>
+            <button
+              onClick={() => setShowVwap((v) => !v)}
+              className={`px-2 py-0.5 text-[10px] font-semibold rounded-sm border transition-colors ${
+                showVwap ? "bg-[#161C19] text-[#C8A96B] border-[#C8A96B]/40" : "bg-[#111614] text-[#68716C] border-white/[0.065]"
+              }`}
+            >
+              VWAP
+            </button>
+            <button
+              onClick={() => chartRef.current?.timeScale().fitContent()}
+              className="px-2 py-0.5 text-[10px] font-semibold rounded-sm bg-[#111614] text-[#42A77A] border border-white/[0.065] hover:bg-[#159570]/15"
+            >
+              Fit
+            </button>
+          </div>
+          <div className="flex items-center space-x-1 bg-[#111614] border border-white/[0.065] p-0.5 rounded-sm">
           {(["1M", "3M", "6M", "1Y", "ALL"] as const).map(r => (
             <button
               key={r}
@@ -348,6 +406,7 @@ const EquityInteractiveChart: React.FC<EquityInteractiveChartProps> = ({
               {r}
             </button>
           ))}
+          </div>
         </div>
       </div>
 

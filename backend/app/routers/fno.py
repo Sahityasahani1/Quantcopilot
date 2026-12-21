@@ -25,7 +25,7 @@ import pandas as pd
 import yfinance as yf
 
 from app.config import settings
-from app.database import get_redis_client
+from app.database import get_redis_client, get_pg_pool
 from app.schemas import (
     AiScanPayloadSchema,
     AssetAuditItemSchema,
@@ -286,6 +286,31 @@ async def get_option_chain(
                 ts_ms = int(cached.get("timestamp", int(time.time() * 1000)))
                 staleness_ms = max(0, int(time.time() * 1000) - ts_ms)
                 data_source = str(cached.get("data_source", "redis_broker_chain"))
+            if not raw_chain_rows and iso_date:
+                broker_ticks = await redis_client.hgetall(f"fno:chain_ticks:{clean_sym}:{iso_date}")
+                grouped: Dict[float, Dict[str, Any]] = {}
+                newest_ms = 0
+                for raw_tick in broker_ticks.values():
+                    tick = json.loads(raw_tick)
+                    meta = tick.get("option_metadata") or {}
+                    strike = float(meta.get("strike", 0))
+                    option_type = str(meta.get("option_type", "")).upper()
+                    if strike <= 0 or option_type not in {"CE", "PE"}:
+                        continue
+                    row = grouped.setdefault(strike, {"strike_price": strike})
+                    side = "call" if option_type == "CE" else "put"
+                    row[f"{side}_ltp"] = float(tick.get("price", 0))
+                    row[f"{side}_oi"] = int(tick.get("oi", 0) or 0)
+                    row[f"{side}_volume"] = int(tick.get("volume_24h", 0) or 0)
+                    newest_ms = max(newest_ms, int(tick.get("timestamp", 0) or 0))
+                if grouped:
+                    raw_chain_rows = [
+                        {"call_ltp": 0, "call_oi": 0, "call_volume": 0,
+                         "put_ltp": 0, "put_oi": 0, "put_volume": 0, **row}
+                        for _, row in sorted(grouped.items())
+                    ]
+                    staleness_ms = max(0, int(time.time() * 1000) - newest_ms)
+                    data_source = "kite_broker_chain"
         except Exception:
             pass
 
@@ -447,6 +472,10 @@ def _fetch_yfinance_candles_sync(clean_sym: str, timeframe: str, limit: int) -> 
             return cached_candles
 
     is_option = " CE" in clean_sym or " PE" in clean_sym
+    if is_option:
+        # There is no valid option OHLC series in Yahoo's underlying history. Keep the
+        # option chart empty until broker-derived contract bars are persisted.
+        return []
     underlying = clean_sym
     strike = 0.0
     opt_type = "CE"
@@ -564,6 +593,36 @@ async def get_fno_candle_history(
 ):
     clean_sym = symbol.strip().upper()
     effective_limit = 365 if (timeframe == "1D" and limit <= 100) else limit
+    # Prefer server-built intraday bars so a refresh returns the current session.
+    try:
+        pg_pool = await get_pg_pool()
+        if pg_pool is not None:
+            rows = await pg_pool.fetch(
+                """SELECT EXTRACT(EPOCH FROM ts)::BIGINT AS time, open, high, low, close, volume
+                   FROM intraday_bars WHERE symbol=$1 AND timeframe=$2
+                   ORDER BY ts DESC LIMIT $3""",
+                clean_sym.replace("-EQ", "").strip(), timeframe, effective_limit,
+            )
+            candles = [CandleBarSchema(**dict(row)) for row in reversed(rows)]
+            redis_client = await get_redis_client()
+            if redis_client is not None:
+                raw = await redis_client.get(f"market:bars:{timeframe}:{clean_sym.replace('-EQ', '').strip()}")
+                if raw:
+                    current = json.loads(raw)
+                    if current.get("type") == "BAR":
+                        forming = CandleBarSchema(
+                            time=int(current["time"]), open=float(current["open"]),
+                            high=float(current["high"]), low=float(current["low"]),
+                            close=float(current["close"]), volume=int(current.get("volume", 0)),
+                        )
+                        if candles and candles[-1].time == forming.time:
+                            candles[-1] = forming
+                        else:
+                            candles.append(forming)
+            if candles:
+                return candles[-effective_limit:]
+    except Exception as exc:
+        logger.debug("Persisted intraday bars unavailable for %s: %s", clean_sym, exc)
     candles = await asyncio.to_thread(_fetch_yfinance_candles_sync, clean_sym, timeframe, effective_limit)
     if not candles:
         raise HTTPException(status_code=503, detail=f"Authentic OHLCV candles unavailable for {clean_sym}.")

@@ -33,7 +33,15 @@ interface NavSection {
   items: NavItem[];
 }
 
-export const Sidebar: React.FC = () => {
+interface SidebarProps {
+  isMobileOpen?: boolean;
+  onMobileClose?: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isMobileOpen = false,
+  onMobileClose
+}) => {
   const { 
     activeTab, 
     setActiveTab, 
@@ -144,9 +152,11 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside 
-      className={`h-[calc(100vh-3.25rem)] md:h-[calc(100vh-3.5rem)] bg-[#0C100F] border-r border-white/[0.065] flex flex-col justify-between select-none transition-all duration-200 shrink-0 ${
-        isCollapsed ? "w-16" : "w-64"
-      }`}
+      id="primary-navigation"
+      aria-label="Primary navigation"
+      className={`fixed bottom-0 left-0 top-[3.25rem] z-50 flex h-[calc(100dvh-3.25rem)] w-72 shrink-0 flex-col justify-between border-r border-white/[0.065] bg-[#0C100F] pt-0 select-none transition-all duration-200 md:relative md:inset-auto md:z-auto md:h-[calc(100dvh-3.5rem)] md:translate-x-0 ${
+        isMobileOpen ? "visible translate-x-0" : "invisible -translate-x-full"
+      } md:visible ${isCollapsed ? "md:w-16" : "md:w-64"}`}
     >
       <div className="space-y-3.5 p-2.5 overflow-y-auto">
         
@@ -186,7 +196,12 @@ export const Sidebar: React.FC = () => {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setActiveTab(item.id)}
+                    type="button"
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      onMobileClose?.();
+                    }}
                     title={isCollapsed ? item.label : undefined}
                     className={`relative w-full flex items-center rounded-[3px] text-xs font-sans transition-all duration-150 ${
                       isCollapsed ? "justify-center py-2.5 px-0" : "justify-between px-3 py-2"
@@ -234,7 +249,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Footer Collapse Toggle & Version Bar */}
-      <div className="p-2 border-t border-white/[0.065] bg-[#080A09]/60">
+      <div className="hidden border-t border-white/[0.065] bg-[#080A09]/60 p-2 md:block">
         <button
           onClick={() => setIsCollapsed(!isCollapsed)}
           className={`w-full flex items-center rounded-[3px] py-1.5 px-2 text-[#A7ADA8] hover:text-[#F2F0E8] hover:bg-[#111614] border border-transparent hover:border-white/[0.04] text-xs transition-colors ${

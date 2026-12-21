@@ -574,6 +574,9 @@ def evaluate_tradeable_promotion(
             "xs_cache": (xs_report or {}).get("cache"),
             "slippage_bps_per_side": (xs_report or {}).get("slippage_bps_per_side"),
             "fill_mode": (xs_report or {}).get("fill_mode"),
+            "portfolio_mode": (xs_report or {}).get("portfolio_mode", "decile"),
+            "fno_constrained": bool((xs_report or {}).get("fno_constrained", False)),
+            "pit_universe": bool((xs_report or {}).get("pit_universe", False)),
         },
         "thresholds": th,
     }

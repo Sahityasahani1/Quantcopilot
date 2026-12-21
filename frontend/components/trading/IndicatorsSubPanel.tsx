@@ -118,7 +118,7 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
             <div className="flex items-center space-x-2">
               <span className="font-semibold text-[#F2F0E8]">RSI (14, Close)</span>
               <span className="text-[#F2F0E8] font-bold bg-[#0C100F] px-1.5 py-0.5 rounded border border-white/[0.08] tabular-nums">
-                {activePoint ? activePoint.rsi.toFixed(2) : "62.40"}
+                {activePoint ? activePoint.rsi.toFixed(2) : "--"}
               </span>
               {activePoint && (
                 <span
@@ -257,17 +257,17 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
                   (activePoint?.macd ?? 0) >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"
                 }`}
               >
-                MACD: {activePoint ? (activePoint.macd >= 0 ? `+${activePoint.macd.toFixed(2)}` : activePoint.macd.toFixed(2)) : "+14.20"}
+                MACD: {activePoint ? (activePoint.macd >= 0 ? `+${activePoint.macd.toFixed(2)}` : activePoint.macd.toFixed(2)) : "--"}
               </span>
               <span className="text-[#C8A96B] font-medium">
-                Signal: {activePoint ? (activePoint.macdSignal >= 0 ? `+${activePoint.macdSignal.toFixed(2)}` : activePoint.macdSignal.toFixed(2)) : "+9.80"}
+                Signal: {activePoint ? (activePoint.macdSignal >= 0 ? `+${activePoint.macdSignal.toFixed(2)}` : activePoint.macdSignal.toFixed(2)) : "--"}
               </span>
               <span
                 className={`font-medium ${
                   (activePoint?.macdHist ?? 0) >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"
                 }`}
               >
-                Hist: {activePoint ? (activePoint.macdHist >= 0 ? `+${activePoint.macdHist.toFixed(2)}` : activePoint.macdHist.toFixed(2)) : "+4.40"}
+                Hist: {activePoint ? (activePoint.macdHist >= 0 ? `+${activePoint.macdHist.toFixed(2)}` : activePoint.macdHist.toFixed(2)) : "--"}
               </span>
               {activePoint && (
                 <span

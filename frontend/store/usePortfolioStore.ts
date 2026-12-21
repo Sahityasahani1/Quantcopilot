@@ -441,12 +441,15 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
     set({
       currentCustomer: null,
       portfolio: calculatePortfolioMetrics([], get().indianTickers),
-      liveQuotes: {}
+      liveQuotes: {},
+      lastLiveSyncTime: null,
+      isLiveSyncing: false
     });
   },
 
   refreshCustomerPortfolioLive: async (customerId?: string) => {
-    const cid = customerId || get().currentCustomer?.customer_id || "cust_sahitya";
+    const cid = customerId || get().currentCustomer?.customer_id;
+    if (!cid) return;
     set({ isLiveSyncing: true });
     try {
       const baseUrl = getApiBaseUrl();
@@ -564,6 +567,7 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
 
       liveFeedSocket.onopen = () => {
         set({ connectionStatus: "CONNECTED" });
+        liveFeedSocket?.send(JSON.stringify({ action: "subscribe", symbols: ["*"] }));
       };
 
       liveFeedSocket.onmessage = (event) => {
@@ -959,15 +963,13 @@ export const usePortfolioStore = create<PortfolioStoreState>((set, get) => ({
         } catch {}
       }
 
-      // Default initial load: pull default customer portfolio with live quotes
-      get().refreshCustomerPortfolioLive("cust_sahitya");
     }
   },
 
   fetchSavedPositionsFromBackend: async () => {
     try {
-      const custId = get().currentCustomer?.customer_id || "cust_sahitya";
-      await get().refreshCustomerPortfolioLive(custId);
+      const custId = get().currentCustomer?.customer_id;
+      if (custId) await get().refreshCustomerPortfolioLive(custId);
     } catch {}
   }
 }));

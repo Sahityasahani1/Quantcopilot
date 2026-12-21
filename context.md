@@ -65,7 +65,7 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `scripts/backup_timescale.sh`, `verify_restore_parity.sh`, `check_locust_sla.py` | DB backup/restore parity scripts and Locust SLA verification. |
 | `tests/load/locustfile.py`, `tests/load/locustfile_ml.py` | Locust load tests for API gateway and ML worker. |
 | `phases/README.md`, `PHASE_0..4_*.md`, `TRL_6_SIGNOFF.md` | Phase execution checklists, gates, and TRL 6 signoff status. |
-| `verify_sequence.py`, `generate_quickstart_docx.py` | Utility verification and documentation generator scripts. |
+| `verify_sequence.py`, `generate_quickstart_docx.py`, `generate_top5_features_pdf.py`, `QuantCopilot_Top5_Unique_Features.pdf` | Utility verification and documentation generator scripts & Top-5 features PDF. |
 
 ---
 
@@ -89,6 +89,8 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `0001_phase3_oms_auth.py` | Phase 3 OMS, auth, multi-tenant accounts, risk settings, and audit schema. |
 | `0002_timescaledb_hypertables.py` | TimescaleDB hypertable setup for time-series market/audit tables. |
 | `0003_orders_ltp.py` | Adds `ltp` column to `orders` table. |
+| `0004_pit_and_shadow_parity.py` | Adds `universe_membership`, `shadow_signal_snapshots`, and `shadow_parity_daily` tables. |
+| `0005_intraday_bars.py` | Adds TimescaleDB `intraday_bars` hypertable for `1m/5m/15m/1h/1D` live bars. |
 
 ### Auth (`backend/app/auth/`)
 | File | Responsibility |
@@ -112,7 +114,7 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 ### Services (`backend/app/services/`)
 | File | Responsibility |
 | :--- | :--- |
-| `oms.py`, `rms.py` | Order state machine (`CREATED -> VALIDATED -> RISK_APPROVED -> SUBMITTED -> ACKED -> FILLED` / `RISK_REJECTED`), idempotency, pre-trade risk rules (`KILL_SWITCH`, `SESSION`, `QTY`, `LTP`, `PRICE_COLLAR`, `SPREAD`, `DEPTH`, `NOTIONAL`, `LOT`, `CNC_SHORT`, `MARGIN`, `DRAWDOWN`, `MAX_POSITIONS`, `OPS`). |
+| `oms.py`, `rms.py`, `shadow_runner.py` | Order state machine (`CREATED -> VALIDATED -> RISK_APPROVED -> SUBMITTED -> ACKED -> FILLED` / `RISK_REJECTED`), idempotency, pre-trade risk rules, and `ShadowParityService` (20-day live promotion gate). |
 | `execution_adapters.py`, `charges.py`, `mis_squareoff.py` | Paper broker half-spread/slippage fills, fail-closed Kite/Dhan adapters, statutory STT/GST/SEBI charges, MIS square-off helpers. |
 | `ledger.py`, `pg_auth.py`, `pg_mirror.py`, `pg_oms_store.py` | In-process multi-tenant `TradingLedger` + PostgreSQL durable auth/OMS stores and write-through/startup hydration. |
 | `kill_switch.py` | Redis-backed cross-worker `risk:halted:{account_id}` latch and 10 OPS sliding window with graceful fallback. |
@@ -135,11 +137,12 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `ml_service/gnn_engine.py`, `causal_gat.py`, `graph_builder.py`, `train_gnn.py`, `eval_gnn.py` | CausalGraphX PyTorch Geometric GAT contagion engine (5d vol RMSE, tail AUROC, monotonic shock propagation). |
 | `ml_service/options_math.py`, `portfolio_risk.py` | Black-Scholes / Greeks (`compute_option_greeks`, `Net GEX`, `Max Pain`) and VaR / CVaR / Cornish-Fisher / Parametric portfolio risk (`compute_portfolio_var_cvar`). |
 | `ml_service/finbert_sentiment.py`, `finbert_onnx.py`, `ai_audit_service.py`, `sebi_policy_tracker.py`, `pattern_detector.py` | INT8 ONNX FinBERT sentiment, AI universe audit, SEBI policy/ASM/GSM surveillance tracker, chart pattern detection. |
-| `ml_service/train_models.py`, `tune_and_train.py`, `eval_oos.py`, `rebuild_phase1_report.py`, `shadow_retrain.py`, `drift_monitor.py`, `validation.py`, `export_onnx.py` | Training, purged CV/OOS evaluation, shadow retraining/promotion, drift monitoring, and ONNX export (`onnx_parity_report.json`). |
-| `ml_service/broker_adapters.py`, `feed_worker.py`, `indian_market_feed.py`, `scheduler_worker.py` | Live Kite/Dhan WebSocket binary decoders, Redis feed publisher, gated `SimulatedReplayFeed`, and scheduled jobs. |
+| `ml_service/train_models.py`, `tune_and_train.py`, `eval_oos.py`, `eval_drl_oos.py`, `backtest_xs.py`, `rebuild_phase1_report.py`, `shadow_retrain.py`, `drift_monitor.py`, `validation.py`, `export_onnx.py` | Training, purged CV/OOS evaluation, `next_open` / sector-neutral / `optimized_fno` XS backtesting, DRL OOS replay, shadow promotion, drift monitoring, and ONNX export. |
+| `ml_service/pit_universe_builder.py`, `fno_master_builder.py`, `portfolio_optimizer.py`, `generate_sector_map.py` | Survivorship-free PIT universe membership (`3,988` symbols / `3,403` delisted), NSE F&O lot-size master (`134` symbols), Ledoit-Wolf convex portfolio optimizer (`round_fno_lots`), and 644-symbol sector map. |
+| `ml_service/broker_adapters.py`, `feed_worker.py`, `bar_builder.py`, `instrument_master.py`, `yahoo_feed.py`, `indian_market_feed.py`, `scheduler_worker.py` | Live Kite/Dhan WebSocket binary decoders, sharded instrument master (`<=2,500` tokens/socket), IST `1m/5m/15m/1h/1D` bar builder, Yahoo Finance quote adapter, Redis feed publisher, and scheduled jobs. |
 | `ml_service/corporate_action_adjuster.py`, `db_loader.py`, `ingest_all_nse_bse.py`, `seed_indian_history.py`, `sync_daily_prices_to_db.py`, `sync_stocks_insights_dataset.py`, `convert_bhavcopy_bank.py`, `unified_predictor.py` | Historical CSV/DB loaders, corporate-action split/bonus adjuster (`--verify`), NSE/BSE ingestion, and unified predictor utilities. |
-| `ml_service/data_cache/` | Corporate-action-adjusted equity CSVs (`*-EQ.csv`, `*.csv`), `macro/*.csv`, `causal_graph_latest.json`, `gnn_correlation_payload.json`, `live_indian_prices.json`. |
-| `ml_service/checkpoints/` | Metadata JSONs (`phase1_oos_report.json`, `cqr_calibration.json`, `causal_gat.meta.json`, `drl_agent.meta.json`, `finbert.meta.json`, `onnx_parity_report.json`, `pattern_calibration.json`, `shadow_promotion_report.json`, `temporal_forecaster.meta.json`, `finbert_tokenizer/`). Heavy `.pt`/`.onnx` binaries are gitignored. |
+| `ml_service/data_cache/` | Corporate-action-adjusted equity CSVs (`*-EQ.csv`, `*.csv`, `NIFTY_50.csv`), `macro/*.csv`, `pit_universe_membership.json`, `fno_master.json`, `sector_map.json`, `causal_graph_latest.json`, `gnn_correlation_payload.json`, `live_indian_prices.json`. |
+| `ml_service/checkpoints/` | Metadata & report JSONs (`phase1_oos_report.json`, `xs_backtest_report.json`, `cqr_calibration.json`, `causal_gat.meta.json`, `drl_agent.meta.json`, `finbert.meta.json`, `onnx_parity_report.json`, `pattern_calibration.json`, `shadow_promotion_report.json`, `temporal_forecaster.meta.json`, `finbert_tokenizer/`). Heavy `.pt`/`.onnx` binaries are gitignored. |
 
 ---
 
@@ -154,13 +157,13 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `frontend/lib/api.ts` | `getApiBaseUrl()` and `getWsBaseUrl()` (`NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` resolution). |
 | `frontend/lib/auth.ts` | Multi-tenant JWT session store, `installAuthFetch()` automatic bearer/refresh injection. |
 | `frontend/lib/oms.ts` | Typed OMS/RMS client (`placeOrder`, `listOrders`, `getOrder`, `getRiskSettings`, `updateRiskSettings`, `triggerKillSwitch`, `exportAuditCsv`, `newClientOrderId`, `ApiError`). |
-| `frontend/lib/indicators.ts` | Vectorized EMA, SMA, Wilder's RSI, MACD, Bollinger Bands (`computeAllIndicators`, `SyncedIndicatorPoint`). |
+| `frontend/lib/indicators.ts` | Vectorized EMA, SMA, Wilder's RSI, MACD, Bollinger Bands, session IST VWAP, SuperTrend, Heikin Ashi, and `aggregateLiveTick` (`computeAllIndicators`, `SyncedIndicatorPoint`). |
 | `frontend/types/index.ts`, `strategy.ts`, `trading.ts` | Core TypeScript domain types (`ActiveTab`, `Position`, `PortfolioSummary`, `OptionChainPayload`, `DetectedPatternAPI`, `CustomerProfile`). |
 
 ### Components (`frontend/components/`)
 | File | Responsibility |
 | :--- | :--- |
-| `AuthGate.tsx`, `CustomerLoginModal.tsx` | Platform JWT login/register gate and multi-customer profile switcher modal. |
+| `AuthGate.tsx`, `AppShell.tsx`, `CustomerLoginModal.tsx` | Platform JWT login/register gate, responsive mobile/desktop shell, and multi-customer profile switcher modal. |
 | `Header.tsx`, `Sidebar.tsx`, `CommandPalette.tsx` | Top ticker/market-status/GNN bar, collapsible navigation sidebar (`MARKETS & EXECUTION`, `QUANT INTELLIGENCE`, `RISK & COMPLIANCE`, `WORKSTATION`), `⌘K` command palette. |
 | `StrategyLab.tsx` | PPO-GAE DRL signal & backtest UI, Risk Profile selector, `Deploy Signal to OMS` dispatch. |
 | `WorkstationSettingsView.tsx` | Account risk-limit persistence (`GET/PUT /api/v1/risk/settings`), emergency kill switch, GNN sensitivity (`CONSERVATIVE|BALANCED|AGGRESSIVE`). |
@@ -186,8 +189,7 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | `backend/tests/test_options_math.py`, `test_portfolio_risk.py` | Black-Scholes Greeks, Net GEX, VaR/CVaR/Cornish-Fisher math tests. |
 | `backend/tests/test_phase3_auth_tenant.py`, `test_phase3_oms.py`, `test_phase3_rms.py`, `test_phase3_api_contract.py` | JWT/scrypt auth, multi-tenant isolation, OMS state transitions/idempotency, RMS risk rules, blotter/settings/kill-switch API contract. |
 | `backend/tests/test_financial_accounting.py` | Customer portfolio accounting, short/long MTM, and tenant access verification. |
-| `backend/tests/test_phase4_ops.py`, `test_trl6_rpc.py`, `test_trl6_state.py` | `/metrics`, `/health/*`, ML worker RPC fallback, lab book persistence, and PostgreSQL worker-restart durability (`TRL6_TEST_DATABASE_URL`). |
-| `backend/tests/benchmark_suite.py` | Performance benchmark helper. |
-| `ml_service/tests/test_model_gates.py`, `test_worker.py` | Locked OOS model accuracy gates (11 checks) and fail-closed ML worker tests. |
-| `frontend/__tests__/oms-and-portfolio.test.ts` | Vitest unit tests for signed position accounting (`applyOmsFill`) and OMS client helpers. |
+| `backend/tests/test_phase4_ops.py`, `test_trl6_rpc.py`, `test_trl6_state.py`, `test_nse_calendar_phases.py`, `test_shadow_parity.py` | `/metrics`, `/health/*`, ML worker RPC fallback, NSE/BSE session phases, 25-day shadow-trading parity gate, and PostgreSQL durability. |
+| `ml_service/tests/test_model_gates.py`, `test_worker.py`, `test_pit_universe.py`, `test_portfolio_optimizer.py`, `test_live_feed_pipeline.py` | Locked OOS model gates (11 checks), fail-closed ML worker, PIT delisting/masking, F&O optimizer constraints, and live bar builder/sharding tests. |
+| `frontend/__tests__/oms-and-portfolio.test.ts`, `indicators.test.ts` | Vitest unit tests for signed position accounting (`applyOmsFill`), OMS client helpers, intraday bar rollover, VWAP, SuperTrend, and Heikin Ashi. |
 | `frontend/e2e/smoke.spec.ts`, `frontend/e2e/trl6.spec.ts` | Playwright E2E suite (auth gate, F&O Trading Desk, Strategy Lab OMS dispatch, audit CSV export, risk settings + kill switch). |

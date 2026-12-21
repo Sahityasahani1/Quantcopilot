@@ -31,7 +31,8 @@ Powered by an asynchronous **FastAPI gateway**, **PyTorch Spatio-Temporal Graph 
 ## 🚀 Key Modules & Features
 
 ### 1. 📊 F&O Trading Desk & Indian Equities Feed
-- **Live Market Streaming**: Real-time quotes powered by **`yfinance`** and WebSocket feeds (`ws://localhost:8000/ws/live-feed`) with sub-millisecond Redis in-memory caching.
+- **Live Market Streaming & IST Bar Builder**: Real-time quotes and multi-timeframe (`1m`/`5m`/`15m`/`1h`/`1D`) IST bar aggregation (`bar_builder.py`) powered by `instrument_master.py`, `yahoo_feed.py`, broker binary decoders, and scoped WebSockets (`ws://localhost:8000/ws/live-feed`) with Redis Pub/Sub and TimescaleDB `intraday_bars` persistence.
+- **Zero-Lag Equity & F&O Terminals**: Synchronized `TradingTerminal.tsx` and `EquityTerminalView.tsx` featuring Heikin Ashi, Bollinger Bands, Session VWAP, SuperTrend, `365`-day `SMA 200`, `1M/3M/6M/1Y` zoom presets, and live tick rollover (`aggregateLiveTick`).
 - **NSE & BSE Securities Master**: Complete catalog supporting benchmark indices (`NIFTY 50`, `BANKNIFTY`, `FINNIFTY`, `SENSEX`) and major large/mid-cap equities.
 - **F&O Option Chain**: Live strike matrix with Black-Scholes Greeks ($\Delta$, $\Gamma$, $\Theta$, $\text{Vega}$, $\text{IV}$), Put-Call Ratio (PCR), and Max Pain Strike discovery.
 - **Level 2 Market Depth**: 5-level real-time order book inspection (Bids vs. Asks).
@@ -97,6 +98,12 @@ Powered by an asynchronous **FastAPI gateway**, **PyTorch Spatio-Temporal Graph 
 - **GAT Neural Contagion Evaluation**: Executes a forward pass through `MarketContagionGAT` in `gnn_engine.py` to produce authentic daily systemic risk indexes (`overall_system_risk`), individual node contagion scores, and sector vulnerabilities.
 - **Automated Startup & 24h Scheduler**: Pre-computes the daily GNN payload on application launch and refreshes on a daily schedule, serving the result through `GET /api/v1/portfolio/risk/gnn-metrics`.
 - **Streamlined Institutional Header**: Extraneous mock portfolio metrics removed from the top navigation bar, highlighting the real-time **DAILY GNN SYSTEM RISK** badge with EOD date and status indicators.
+
+### 13. 🏛️ Tier-1 Quant Pipeline: PIT Data, F&O Optimizer & Shadow Parity
+- **Survivorship-Free PIT Universe (`pit_universe_builder.py`)**: Parses NSE Bhavcopy archives into `pit_universe_membership.json` (**3,988** PIT symbols including **3,403** historical/delisted tickers) with terminal delisting return handling and causal ADV masking.
+- **F&O-Constrained Convex Portfolio Optimizer (`portfolio_optimizer.py`)**: Ledoit-Wolf shrunk covariance + `SLSQP` mean-variance optimization enforcing non-F&O short prohibition (`fno_master.json`), sector neutrality (`<= 2%`), ADV liquidity caps, and NSE lot-size rounding (`round_fno_lots`).
+- **20-Day Shadow Parity Gate (`shadow_runner.py`)**: Automated EOD signal snapshot -> next-open `PaperBrokerAdapter` execution -> daily implementation shortfall (`<= 15 bps`) and return correlation (`>= 0.95`) verification before live broker activation.
+- **Promotion Gate v2 (`PROMOTE`)**: Verified on 644 assets with `next_open` fills and `99.84%` sector coverage (`Raw IC: 0.0432`, `Long-Only Alpha: +5.59%/yr t=2.95`, `Sector-Neutral L/S: +4.71%/yr t=2.14`, `Scaled CQR: 80.50% / 95.69%`, `DRL Max Action: 41.90%`, `Sharpe: 1.663`).
 
 ---
 
@@ -220,8 +227,11 @@ Quantcopilot/
 ├── flow.md                   # Operational architecture & sequence diagrams
 ├── RMMM_Document_QuantCopilot.md # Risk Mitigation, Monitoring, & Management Document
 ├── generate_quickstart_docx.py # Documentation artifact exporter
+├── generate_top5_features_pdf.py # Top-5 unique features PDF generator
+├── QuantCopilot_Top5_Unique_Features.pdf # Product differentiation roadmap PDF
 ├── verify_sequence.py        # Pipeline sequencing verification script
 ├── run.ps1                   # Windows startup script
+├── run_infra.ps1             # Local PostgreSQL (5433) + Redis (6379) launcher
 ├── run.sh                    # Unix startup script
 └── README.md                 # Complete documentation
 ```

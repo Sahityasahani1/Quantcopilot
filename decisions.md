@@ -31,6 +31,9 @@ This document records the architectural, algorithmic, structural, and technology
 | **ADR-021** | **Classy Institutional Obsidian Palette & SSR Hydration Guard** | Obsidian/Ivory Theme + Delayed Zustand Hydration | Zero visual fatigue, luxury private terminal aesthetic, and complete prevention of Next.js hydration mismatches. | ✅ ACCEPTED |
 | **ADR-022** | **Full 1-Year Historical Dataset & Real-Time Options Micro-Ticks** | Multi-timeframe 365-day OHLCV backfill + dynamic derivative pricing | Delivers rich 1-year historical context and sub-second live micro-ticks for equity & options in TradingTerminal. | ✅ ACCEPTED |
 | **ADR-023** | **Daily Dynamic GNN Systemic Risk Index & Header Streamlining** | Vectorized 60-day rolling returns GAT forward pass + Clean Header | Computes actual daily market contagion risk across 40 Nifty constituents; removes extraneous portfolio clutter from header. | ✅ ACCEPTED |
+| **ADR-024** | **Survivorship-Free PIT Universe & F&O-Constrained Optimizer** | Bhavcopy PIT membership (`3,988` symbols) + Ledoit-Wolf `SLSQP` + `fno_master.json` | Eliminates survivorship bias and enforces SEBI overnight shorting, sector neutrality (`<= 2%`), ADV, and lot-size constraints. | ✅ ACCEPTED |
+| **ADR-025** | **20-Day Shadow Parity Gate for Live Adapters** | `ShadowParityService` (`shadow_signal_snapshots` + `shadow_parity_daily`) | Blocks `KiteBrokerAdapter` / `DhanBrokerAdapter` activation until `>= 20` consecutive green shadow-to-backtest parity days. | ✅ ACCEPTED |
+| **ADR-026** | **IST Intraday Bar Builder & Zero-Lag Terminal Charts** | `bar_builder.py` (`intraday_bars`) + decoupled `Lightweight Charts` + `aggregateLiveTick` | Persists real `1m/5m/15m/1h/1D` bars and eliminates chart rebuilds, HA tick drift, and `NIFTY` history 503s. | ✅ ACCEPTED |
 
 
 ---
@@ -416,6 +419,9 @@ Prior builds displayed static hardcoded GNN values (`0.28 Idx`) and mocked user 
 - [x] **ADR-021 (Obsidian Design & SSR Hydration)**: Obsidian palette, ivory typography, and hydration defense verified.
 - [x] **ADR-022 (1Y Dataset & Options Micro-Ticks)**: 365-day candle history and live options tick streaming verified.
 - [x] **ADR-023 (Daily Dynamic GNN Risk & Clean Header)**: Daily GNN returns pipeline, clean header, and automated daily cache verified.
+- [x] **ADR-024 (PIT Universe & F&O Optimizer)**: `pit_universe_builder.py`, `fno_master_builder.py`, and `portfolio_optimizer.py` verified.
+- [x] **ADR-025 (20-Day Shadow Parity Gate)**: `ShadowParityService` and `build_adapter()` parity check verified.
+- [x] **ADR-026 (IST Bar Builder & Zero-Lag Charts)**: `bar_builder.py`, `indicators.ts`, `TradingTerminal.tsx`, and `EquityTerminalView.tsx` verified.
 
 
 

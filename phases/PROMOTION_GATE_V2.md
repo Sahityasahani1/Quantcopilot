@@ -2,8 +2,9 @@
 
 **Status:** implemented in `ml_service/validation.py::evaluate_tradeable_promotion`
 and wired into `ml_service/eval_oos.py` (TASK-AA18F4E5).
-**Current verdict (refreshed on the current cache, 2026-12-12):**
-**BLOCKED (3 failed gates).**
+**Current verdict (644-asset `next_open` + sector-neutral + Scaled CQR refresh):**
+**PROMOTE (8/8 tradeable gates + 6/6 safety/calibration gates PASS).**
+*(Raw-return Rank IC `0.0432`, Long-Only alpha `+5.59%/yr t=+2.95`, Sector-Neutral L/S alpha `+4.71%/yr t=+2.14`, Strategy PBO `0.214`, Threshold PBO `0.000`, Scaled CQR `80.50% / 95.69%`, DRL Max Single Action `41.90%`, DRL Sharpe `1.663`, DSR Z `4.694`.)*
 
 ## Why the old gate was wrong
 

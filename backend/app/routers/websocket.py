@@ -128,7 +128,7 @@ class ConnectionManager:
             return False
 
         self.active_connections.append(websocket)
-        self.subscribed_symbols[websocket] = set(self.live_state.keys())
+        self.subscribed_symbols[websocket] = set()
 
         if not self.live_state:
             await self._hydrate_from_redis()
@@ -138,7 +138,7 @@ class ConnectionManager:
 
         snapshot = {
             "type": "INITIAL_SNAPSHOT",
-            "tickers": list(self.live_state.values()),
+            "tickers": [],
             "is_simulated": any(bool(t.get("is_simulated")) for t in self.live_state.values()),
             "data_source": "redis_live" if self.live_state else "unavailable",
             "timestamp": time.time(),
@@ -155,6 +155,10 @@ class ConnectionManager:
         self.subscribed_symbols.pop(websocket, None)
 
     def subscribe(self, websocket: WebSocket, symbol: str) -> None:
+        if symbol.strip() == "*":
+            if websocket in self.subscribed_symbols:
+                self.subscribed_symbols[websocket] = {"*"}
+            return
         clean = symbol.replace("-EQ", "").strip().upper()
         if websocket in self.subscribed_symbols:
             self.subscribed_symbols[websocket].add(clean)
@@ -166,18 +170,42 @@ class ConnectionManager:
             self.subscribed_symbols[websocket].discard(clean)
             self.subscribed_symbols[websocket].discard(symbol)
 
-    async def _fanout_tick(self, sym: str, tick: Dict[str, Any]) -> None:
-        if not self.active_connections:
+    def set_subscriptions(self, websocket: WebSocket, symbols: List[str]) -> None:
+        if websocket not in self.subscribed_symbols:
             return
-        payload = json.dumps({
-            "type": "TICK",
-            "ticker": tick,
-            "timestamp": time.time(),
-        }, default=str)
+        normalized = {str(sym).strip() for sym in symbols if str(sym).strip()}
+        if "*" in normalized:
+            self.subscribed_symbols[websocket] = {"*"}
+        else:
+            self.subscribed_symbols[websocket] = normalized | {
+                sym.replace("-EQ", "").strip().upper() for sym in normalized
+            }
+
+    async def _fanout_bar(self, bar: Dict[str, Any]) -> None:
+        sym = str(bar.get("symbol", "")).replace("-EQ", "").strip().upper()
+        payload = json.dumps(bar, default=str)
         disconnected: List[WebSocket] = []
         for connection in list(self.active_connections):
             subs = self.subscribed_symbols.get(connection, set())
-            if not subs or sym in subs or sym.replace("-EQ", "") in subs:
+            aliases = {str(bar.get("contract_symbol", "")).strip().upper()}
+            if "*" in subs or sym in subs or aliases.intersection(subs):
+                try:
+                    await connection.send_text(payload)
+                except Exception:
+                    disconnected.append(connection)
+        for conn in disconnected:
+            self.disconnect(conn)
+
+    async def _fanout_tick(self, sym: str, tick: Dict[str, Any]) -> None:
+        if not self.active_connections:
+            return
+        payload = json.dumps({"type": "TICK", "symbol": sym, "ticker": tick,
+                              "timestamp": time.time()}, default=str)
+        disconnected: List[WebSocket] = []
+        for connection in list(self.active_connections):
+            subs = self.subscribed_symbols.get(connection, set())
+            aliases = {str(tick.get("contract_symbol", "")).strip().upper()}
+            if "*" in subs or sym in subs or sym.replace("-EQ", "") in subs or aliases.intersection(subs):
                 try:
                     await connection.send_text(payload)
                 except Exception:
@@ -197,8 +225,10 @@ class ConnectionManager:
                 try:
                     pubsub = redis_client.pubsub()
                     await pubsub.subscribe(REDIS_TICK_CHANNEL)
+                    await pubsub.psubscribe("market:bars:*:*")
                     logger.info(f"Subscribed to Redis Pub/Sub channel '{REDIS_TICK_CHANNEL}'.")
                     pending: Dict[str, Dict[str, Any]] = {}
+                    pending_bars: Dict[str, Dict[str, Any]] = {}
                     last_flush = time.monotonic()
 
                     while self._stop_event is None or not self._stop_event.is_set():
@@ -206,21 +236,31 @@ class ConnectionManager:
                         if msg and msg.get("data"):
                             try:
                                 tick = json.loads(msg["data"])
-                                sym = str(tick.get("symbol", "")).replace("-EQ", "").strip().upper()
-                                if sym:
-                                    now_ms = int(time.time() * 1000)
-                                    tick.setdefault("is_simulated", False)
-                                    tick.setdefault("data_source", "redis_pubsub")
-                                    tick["data_staleness_ms"] = max(0, now_ms - int(tick.get("timestamp", now_ms)))
-                                    pending[sym] = tick
+                                if tick.get("type") == "BAR" or str(msg.get("channel", "")).startswith("market:bars:"):
+                                    tick.setdefault("type", "BAR")
+                                    key = f"{tick.get('symbol', '').upper()}:{tick.get('timeframe', '')}"
+                                    if key != ":":
+                                        pending_bars[key] = tick
+                                else:
+                                    sym = str(tick.get("symbol", "")).replace("-EQ", "").strip().upper()
+                                    if sym:
+                                        now_ms = int(time.time() * 1000)
+                                        tick.setdefault("is_simulated", False)
+                                        tick.setdefault("data_source", "redis_pubsub")
+                                        tick["data_staleness_ms"] = max(0, now_ms - int(tick.get("timestamp", now_ms)))
+                                        pending[sym] = tick
                             except Exception:
                                 pass
 
                         now_mono = time.monotonic()
-                        if pending and (now_mono - last_flush >= CONFLATION_WINDOW_SECS):
+                        if (pending or pending_bars) and (now_mono - last_flush >= CONFLATION_WINDOW_SECS):
                             batch = list(pending.items())
                             pending.clear()
+                            bar_batch = list(pending_bars.values())
+                            pending_bars.clear()
                             last_flush = now_mono
+                            for bar in bar_batch:
+                                await self._fanout_bar(bar)
                             for sym, tick in batch:
                                 self.live_state[sym] = tick
                                 await self._fanout_tick(sym, tick)
@@ -294,7 +334,15 @@ async def websocket_live_feed(websocket: WebSocket) -> None:
                 msg = json.loads(raw)
                 action = msg.get("action") or msg.get("event")
                 symbol = msg.get("symbol")
-                if action in ["subscribe", "SUBSCRIBE"] and symbol:
+                symbols = msg.get("symbols")
+                if action in ["subscribe", "SUBSCRIBE"] and isinstance(symbols, list):
+                    manager.set_subscriptions(websocket, symbols)
+                    await websocket.send_text(json.dumps({"type": "SUBSCRIPTION_ACK", "symbols": symbols,
+                                                          "timestamp": time.time()}))
+                elif action in ["unsubscribe", "UNSUBSCRIBE"] and isinstance(symbols, list):
+                    for item in symbols:
+                        manager.unsubscribe(websocket, str(item))
+                elif action in ["subscribe", "SUBSCRIBE"] and symbol:
                     manager.subscribe(websocket, symbol)
                     ack = {
                         "type": "SUBSCRIPTION_ACK",

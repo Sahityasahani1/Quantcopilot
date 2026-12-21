@@ -96,8 +96,18 @@ _ADAPTERS = {
 }
 
 
-def build_adapter(kind: str, **kwargs: Any) -> ExecutionAdapter:
+def build_adapter(
+    kind: str,
+    require_shadow_parity: bool = False,
+    shadow_parity_streak: int = 0,
+    min_parity_days: int = 20,
+    **kwargs: Any,
+) -> ExecutionAdapter:
     key = str(kind or "PAPER").upper()
     if key not in _ADAPTERS:
         raise ValueError(f"Unknown broker adapter: {kind}")
+    if key != "PAPER" and require_shadow_parity and shadow_parity_streak < min_parity_days:
+        raise LiveTradingDisabled(
+            f"{key} live routing blocked: {shadow_parity_streak}/{min_parity_days} consecutive shadow parity days."
+        )
     return _ADAPTERS[key](**kwargs)

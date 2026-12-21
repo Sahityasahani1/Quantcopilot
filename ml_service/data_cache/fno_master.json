@@ -1,0 +1,538 @@
+{
+  "AARTIIND": {
+    "is_fno": true,
+    "lot_size": 1000
+  },
+  "ABB": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "ACC": {
+    "is_fno": true,
+    "lot_size": 300
+  },
+  "ADANIENT": {
+    "is_fno": true,
+    "lot_size": 300
+  },
+  "ADANIPORTS": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "ALKEM": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "AMBUJACEM": {
+    "is_fno": true,
+    "lot_size": 900
+  },
+  "ANGELONE": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "APOLLOHOSP": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "ASHOKLEY": {
+    "is_fno": true,
+    "lot_size": 2500
+  },
+  "ASIANPAINT": {
+    "is_fno": true,
+    "lot_size": 200
+  },
+  "AUROPHARMA": {
+    "is_fno": true,
+    "lot_size": 550
+  },
+  "AXISBANK": {
+    "is_fno": true,
+    "lot_size": 625
+  },
+  "BAJAJ-AUTO": {
+    "is_fno": true,
+    "lot_size": 75
+  },
+  "BAJAJFINSV": {
+    "is_fno": true,
+    "lot_size": 500
+  },
+  "BAJFINANCE": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "BANKBARODA": {
+    "is_fno": true,
+    "lot_size": 2925
+  },
+  "BANKNIFTY": {
+    "is_fno": true,
+    "lot_size": 30
+  },
+  "BEL": {
+    "is_fno": true,
+    "lot_size": 2850
+  },
+  "BHARATFORG": {
+    "is_fno": true,
+    "lot_size": 500
+  },
+  "BHARTIARTL": {
+    "is_fno": true,
+    "lot_size": 475
+  },
+  "BHEL": {
+    "is_fno": true,
+    "lot_size": 2625
+  },
+  "BIOCON": {
+    "is_fno": true,
+    "lot_size": 2500
+  },
+  "BPCL": {
+    "is_fno": true,
+    "lot_size": 1800
+  },
+  "BRITANNIA": {
+    "is_fno": true,
+    "lot_size": 100
+  },
+  "BSE": {
+    "is_fno": true,
+    "lot_size": 375
+  },
+  "CANBK": {
+    "is_fno": true,
+    "lot_size": 6750
+  },
+  "CDSL": {
+    "is_fno": true,
+    "lot_size": 350
+  },
+  "CGPOWER": {
+    "is_fno": true,
+    "lot_size": 725
+  },
+  "CHOLAFIN": {
+    "is_fno": true,
+    "lot_size": 625
+  },
+  "CIPLA": {
+    "is_fno": true,
+    "lot_size": 650
+  },
+  "COALINDIA": {
+    "is_fno": true,
+    "lot_size": 1350
+  },
+  "COCHINSHIP": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "COFORGE": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "COLPAL": {
+    "is_fno": true,
+    "lot_size": 225
+  },
+  "CUMMINSIND": {
+    "is_fno": true,
+    "lot_size": 300
+  },
+  "DABUR": {
+    "is_fno": true,
+    "lot_size": 1250
+  },
+  "DALBHARAT": {
+    "is_fno": true,
+    "lot_size": 275
+  },
+  "DEEPAKNTR": {
+    "is_fno": true,
+    "lot_size": 300
+  },
+  "DIVISLAB": {
+    "is_fno": true,
+    "lot_size": 100
+  },
+  "DIXON": {
+    "is_fno": true,
+    "lot_size": 50
+  },
+  "DLF": {
+    "is_fno": true,
+    "lot_size": 825
+  },
+  "DRREDDY": {
+    "is_fno": true,
+    "lot_size": 625
+  },
+  "EICHERMOT": {
+    "is_fno": true,
+    "lot_size": 175
+  },
+  "FEDERALBNK": {
+    "is_fno": true,
+    "lot_size": 5000
+  },
+  "FINNIFTY": {
+    "is_fno": true,
+    "lot_size": 65
+  },
+  "GAIL": {
+    "is_fno": true,
+    "lot_size": 4575
+  },
+  "GODREJCP": {
+    "is_fno": true,
+    "lot_size": 500
+  },
+  "GRASIM": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "HAL": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "HAVELLS": {
+    "is_fno": true,
+    "lot_size": 500
+  },
+  "HCLTECH": {
+    "is_fno": true,
+    "lot_size": 350
+  },
+  "HDFCBANK": {
+    "is_fno": true,
+    "lot_size": 550
+  },
+  "HDFCLIFE": {
+    "is_fno": true,
+    "lot_size": 1100
+  },
+  "HEROMOTOCO": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "HINDALCO": {
+    "is_fno": true,
+    "lot_size": 1400
+  },
+  "HINDPETRO": {
+    "is_fno": true,
+    "lot_size": 2025
+  },
+  "HINDUNILVR": {
+    "is_fno": true,
+    "lot_size": 300
+  },
+  "HUDCO": {
+    "is_fno": true,
+    "lot_size": 2775
+  },
+  "ICICIBANK": {
+    "is_fno": true,
+    "lot_size": 700
+  },
+  "ICICIGI": {
+    "is_fno": true,
+    "lot_size": 325
+  },
+  "IDFCFIRSTB": {
+    "is_fno": true,
+    "lot_size": 7500
+  },
+  "INDIGO": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "INDUSINDBK": {
+    "is_fno": true,
+    "lot_size": 500
+  },
+  "INFY": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "IOC": {
+    "is_fno": true,
+    "lot_size": 4875
+  },
+  "IRCTC": {
+    "is_fno": true,
+    "lot_size": 875
+  },
+  "IRFC": {
+    "is_fno": true,
+    "lot_size": 4250
+  },
+  "ITC": {
+    "is_fno": true,
+    "lot_size": 1600
+  },
+  "JINDALSTEL": {
+    "is_fno": true,
+    "lot_size": 625
+  },
+  "JIOFIN": {
+    "is_fno": true,
+    "lot_size": 2350
+  },
+  "JSWSTEEL": {
+    "is_fno": true,
+    "lot_size": 675
+  },
+  "JUBLFOOD": {
+    "is_fno": true,
+    "lot_size": 1250
+  },
+  "KOTAKBANK": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "KPITTECH": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "LT": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "LTIM": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "LUPIN": {
+    "is_fno": true,
+    "lot_size": 425
+  },
+  "M&M": {
+    "is_fno": true,
+    "lot_size": 350
+  },
+  "MARICO": {
+    "is_fno": true,
+    "lot_size": 1200
+  },
+  "MARUTI": {
+    "is_fno": true,
+    "lot_size": 50
+  },
+  "MAZDOCK": {
+    "is_fno": true,
+    "lot_size": 175
+  },
+  "MCX": {
+    "is_fno": true,
+    "lot_size": 200
+  },
+  "MPHASIS": {
+    "is_fno": true,
+    "lot_size": 275
+  },
+  "MUTHOOTFIN": {
+    "is_fno": true,
+    "lot_size": 275
+  },
+  "NBCC": {
+    "is_fno": true,
+    "lot_size": 6500
+  },
+  "NESTLEIND": {
+    "is_fno": true,
+    "lot_size": 200
+  },
+  "NHPC": {
+    "is_fno": true,
+    "lot_size": 6400
+  },
+  "NIFTY_50": {
+    "is_fno": true,
+    "lot_size": 75
+  },
+  "NMDC": {
+    "is_fno": true,
+    "lot_size": 4500
+  },
+  "NTPC": {
+    "is_fno": true,
+    "lot_size": 1500
+  },
+  "OFSS": {
+    "is_fno": true,
+    "lot_size": 75
+  },
+  "ONGC": {
+    "is_fno": true,
+    "lot_size": 2250
+  },
+  "PERSISTENT": {
+    "is_fno": true,
+    "lot_size": 100
+  },
+  "PFC": {
+    "is_fno": true,
+    "lot_size": 1300
+  },
+  "PIDILITIND": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "PIIND": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "PNB": {
+    "is_fno": true,
+    "lot_size": 8000
+  },
+  "POLYCAB": {
+    "is_fno": true,
+    "lot_size": 125
+  },
+  "POWERGRID": {
+    "is_fno": true,
+    "lot_size": 1800
+  },
+  "RECLTD": {
+    "is_fno": true,
+    "lot_size": 1000
+  },
+  "RELIANCE": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "RVNL": {
+    "is_fno": true,
+    "lot_size": 1375
+  },
+  "SAIL": {
+    "is_fno": true,
+    "lot_size": 4000
+  },
+  "SBILIFE": {
+    "is_fno": true,
+    "lot_size": 375
+  },
+  "SBIN": {
+    "is_fno": true,
+    "lot_size": 750
+  },
+  "SHREECEM": {
+    "is_fno": true,
+    "lot_size": 25
+  },
+  "SHRIRAMFIN": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "SIEMENS": {
+    "is_fno": true,
+    "lot_size": 150
+  },
+  "SJVN": {
+    "is_fno": true,
+    "lot_size": 5000
+  },
+  "SRF": {
+    "is_fno": true,
+    "lot_size": 375
+  },
+  "SUNPHARMA": {
+    "is_fno": true,
+    "lot_size": 350
+  },
+  "SUZLON": {
+    "is_fno": true,
+    "lot_size": 10000
+  },
+  "TATACONSUM": {
+    "is_fno": true,
+    "lot_size": 550
+  },
+  "TATAMOTORS": {
+    "is_fno": true,
+    "lot_size": 550
+  },
+  "TATAPOWER": {
+    "is_fno": true,
+    "lot_size": 1350
+  },
+  "TATASTEEL": {
+    "is_fno": true,
+    "lot_size": 5500
+  },
+  "TCS": {
+    "is_fno": true,
+    "lot_size": 175
+  },
+  "TECHM": {
+    "is_fno": true,
+    "lot_size": 600
+  },
+  "TITAN": {
+    "is_fno": true,
+    "lot_size": 175
+  },
+  "TORNTPHARM": {
+    "is_fno": true,
+    "lot_size": 250
+  },
+  "TRENT": {
+    "is_fno": true,
+    "lot_size": 100
+  },
+  "TVSMOTOR": {
+    "is_fno": true,
+    "lot_size": 350
+  },
+  "UBL": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "ULTRACEMCO": {
+    "is_fno": true,
+    "lot_size": 50
+  },
+  "UNIONBANK": {
+    "is_fno": true,
+    "lot_size": 4425
+  },
+  "UNITDSPR": {
+    "is_fno": true,
+    "lot_size": 400
+  },
+  "UPL": {
+    "is_fno": true,
+    "lot_size": 1355
+  },
+  "VBL": {
+    "is_fno": true,
+    "lot_size": 1025
+  },
+  "VEDL": {
+    "is_fno": true,
+    "lot_size": 1150
+  },
+  "VOLTAS": {
+    "is_fno": true,
+    "lot_size": 375
+  },
+  "WIPRO": {
+    "is_fno": true,
+    "lot_size": 3000
+  },
+  "ZOMATO": {
+    "is_fno": true,
+    "lot_size": 2000
+  },
+  "ZYDUSLIFE": {
+    "is_fno": true,
+    "lot_size": 900
+  }
+}

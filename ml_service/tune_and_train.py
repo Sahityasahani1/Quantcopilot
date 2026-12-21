@@ -633,6 +633,26 @@ def _train_ppo_gae_agent(
     }
 
 
+def _build_tactical_target_weights(oof_panel: pd.DataFrame, long_only: bool = False) -> pd.DataFrame:
+    """Build normalized per-name weights for the tactical portfolio."""
+    df = oof_panel.copy()
+    df["sig"] = 0.35 * df["p1"] + 0.45 * df["p5"] + 0.20 * df["p20"]
+    df["rk"] = df.groupby("Date")["sig"].rank(pct=True)
+
+    # Pure t-1 India VIX scaling (already lagged in V2 feature matrix!)
+    df["vix_scale"] = np.clip(1.08 - 0.11 * np.maximum(0.0, df["vix_norm"]), 0.55, 1.15)
+    df["inv_vol"] = (0.015 / df["sigma_t"].clip(0.006, 0.06)) * df["vix_scale"]
+
+    df["w_day"] = np.where(
+        df["rk"] >= 0.75,
+        df["inv_vol"],
+        np.where((not long_only) & (df["rk"] <= 0.12), -0.25 * df["inv_vol"], 0.0),
+    )
+    gross = df.groupby("Date")["w_day"].transform(lambda x: np.abs(x).sum()).clip(lower=12.0)
+    df["w_day"] = (df["w_day"] / gross) * df["vix_scale"]
+    return df
+
+
 def _evaluate_cross_asset_tactical_portfolio(
     oof_panel: pd.DataFrame,
     vix_series: pd.Series,
@@ -650,21 +670,7 @@ def _evaluate_cross_asset_tactical_portfolio(
     checkpoints/phase1_oos_report.json -> drl_oos_portfolio). The VIX risk scaler is
     retained (alpha > 0) so the sleeve remains volatility-regime aware.
     """
-    df = oof_panel.copy()
-    df["sig"] = 0.35 * df["p1"] + 0.45 * df["p5"] + 0.20 * df["p20"]
-    df["rk"] = df.groupby("Date")["sig"].rank(pct=True)
-
-    # Pure t-1 India VIX scaling (already lagged in V2 feature matrix!)
-    df["vix_scale"] = np.clip(1.08 - 0.11 * np.maximum(0.0, df["vix_norm"]), 0.55, 1.15)
-    df["inv_vol"] = (0.015 / df["sigma_t"].clip(0.006, 0.06)) * df["vix_scale"]
-
-    df["w_day"] = np.where(
-        df["rk"] >= 0.75,
-        df["inv_vol"],
-        np.where((~long_only) & (df["rk"] <= 0.12), -0.25 * df["inv_vol"], 0.0),
-    )
-    gross = df.groupby("Date")["w_day"].transform(lambda x: np.abs(x).sum()).clip(lower=12.0)
-    df["w_day"] = (df["w_day"] / gross) * df["vix_scale"]
+    df = _build_tactical_target_weights(oof_panel, long_only=long_only)
 
     df = df.sort_values(["Symbol", "Date"])
     df["w_hold"] = df.groupby("Symbol")["w_day"].transform(lambda s: s.rolling(25, min_periods=1).mean())

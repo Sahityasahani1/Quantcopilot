@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, newClientOrderId } from "../lib/oms";
 import { usePortfolioStore } from "../store/usePortfolioStore";
 
 describe("Frontend OMS client & portfolio store math", () => {
   beforeEach(() => {
+    usePortfolioStore.getState().logoutCustomer();
     usePortfolioStore.getState().clearPortfolio();
   });
 
@@ -57,5 +58,23 @@ describe("Frontend OMS client & portfolio store math", () => {
     expect(err.status).toBe(403);
     expect(err.message).toBe("Trader role is required.");
     expect(err.name).toBe("ApiError");
+  });
+
+  it("does not request a hard-coded customer portfolio when no account is signed in", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await usePortfolioStore.getState().refreshCustomerPortfolioLive();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("clears live sync state when the customer signs out", () => {
+    usePortfolioStore.setState({ lastLiveSyncTime: "10:30:00", isLiveSyncing: true });
+
+    usePortfolioStore.getState().logoutCustomer();
+
+    expect(usePortfolioStore.getState().lastLiveSyncTime).toBeNull();
+    expect(usePortfolioStore.getState().isLiveSyncing).toBe(false);
   });
 });

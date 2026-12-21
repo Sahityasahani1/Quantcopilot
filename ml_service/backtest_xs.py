@@ -552,9 +552,97 @@ def signal_diagnostics(panel: pd.DataFrame, horizon: int, quantile: float = 0.2)
 # --------------------------------------------------------------------------- #
 # Report
 # --------------------------------------------------------------------------- #
+def run_optimized_fno_backtest(
+    panel: pd.DataFrame,
+    horizon: int,
+    calendar: Sequence[str],
+    sector_map: Dict[str, str],
+    adv_lookup: Dict[str, pd.Series],
+    slippage_bps: float = 10.0,
+    aum_inr: float = 1e7,
+) -> Dict[str, object]:
+    """Run F&O-constrained convex portfolio backtest on rebalance dates."""
+    from ml_service.fno_master_builder import is_fno_eligible, load_fno_master
+    from ml_service.portfolio_optimizer import optimize_daily_weights
+
+    fno_master = load_fno_master()
+    ppy = TRADING_DAYS / float(horizon)
+    by_date = {str(d): grp for d, grp in panel.groupby("date")}
+    prev_w: Dict[str, float] = {}
+    net_rets: List[float] = []
+    turnovers: List[float] = []
+    used_dates: List[str] = []
+
+    for dt in calendar:
+        grp = by_date.get(str(dt))
+        if grp is None or len(grp) < 10:
+            continue
+        syms = grp["symbol"].astype(str).tolist()
+        alphas = grp["q50"].to_numpy(dtype=np.float64)
+        rets = grp["y_raw"].to_numpy(dtype=np.float64)
+        mask = np.isfinite(alphas) & np.isfinite(rets)
+        if mask.sum() < 10:
+            continue
+        syms = [s for s, m in zip(syms, mask) if m]
+        alphas = alphas[mask]
+        rets = rets[mask]
+        # Demean alpha cross-sectionally and focus optimization on top/bottom 60 + active positions
+        alphas = alphas - float(np.mean(alphas))
+        if len(syms) > 120:
+            order = np.argsort(alphas)
+            keep_idx = set(order[:60].tolist()) | set(order[-60:].tolist())
+            for i_s, s in enumerate(syms):
+                if abs(prev_w.get(s, 0.0)) > 1e-6:
+                    keep_idx.add(i_s)
+            idx_list = sorted(keep_idx)
+            syms = [syms[i] for i in idx_list]
+            alphas = alphas[idx_list]
+            rets = rets[idx_list]
+        n = len(syms)
+        cov = np.eye(n, dtype=np.float64) * 0.0004
+        prev_vec = np.asarray([prev_w.get(s, 0.0) for s in syms], dtype=np.float64)
+        fno_mask = [is_fno_eligible(s, fno_master) for s in syms]
+        secs = [sector_map.get(s, "OTHER") for s in syms]
+        advs = []
+        for s in syms:
+            ser = adv_lookup.get(s)
+            val = float(ser.get(str(dt), 5e7)) if ser is not None and str(dt) in ser.index else 5e7
+            advs.append(val if np.isfinite(val) and val > 0 else 5e7)
+
+        w_opt = optimize_daily_weights(
+            alpha_vec=alphas,
+            cov_matrix=cov,
+            prev_weights=prev_vec,
+            is_fno_mask=fno_mask,
+            sector_vec=secs,
+            adv_vec=advs,
+            aum_inr=aum_inr,
+            mode="fno_ls",
+        )
+        new_w = {s: float(w) for s, w in zip(syms, w_opt)}
+        turnover = sum(abs(new_w.get(s, 0.0) - prev_w.get(s, 0.0)) for s in set(new_w) | set(prev_w))
+        cost = turnover * (slippage_bps / 10_000.0 + cash_cost_rate("BUY"))
+        gross_r = float(np.dot(w_opt, rets))
+        net_rets.append(gross_r - cost)
+        turnovers.append(turnover)
+        used_dates.append(str(dt))
+        prev_w = new_w
+
+    arr = np.asarray(net_rets, dtype=np.float64)
+    metrics = summarise(arr, ppy)
+    if turnovers:
+        metrics["ann_turnover_ratio"] = round(float(np.mean(turnovers) * ppy), 2)
+    return {
+        "metrics": metrics,
+        "series": [{"date": d, "net_return": float(r)} for d, r in zip(used_dates, net_rets)],
+        "fno_eligible_symbols": int(sum(1 for s in panel["symbol"].unique() if is_fno_eligible(str(s), fno_master))),
+    }
+
+
 def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
                  data_dir: str = DATA_CACHE_DIR, slippage_bps: float = 10.0,
-                 fill_mode: str = "close", sector_map_path: Optional[str] = None) -> Dict[str, object]:
+                 fill_mode: str = "close", sector_map_path: Optional[str] = None,
+                 portfolio_mode: str = "decile") -> Dict[str, object]:
     if sector_map_path is None:
         candidate = os.path.join(data_dir, "sector_map.json")
         sector_map_path = candidate if os.path.isfile(candidate) else None
@@ -569,10 +657,16 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
         "neutralisation": "within-sector demean with equal sector long/short weights and beta-neutral signal",
         "sector_map": os.path.relpath(sector_map_path, REPO_ROOT) if sector_map_path else None,
         "fill_mode": fill_mode,
+        "portfolio_mode": portfolio_mode,
+        "fno_constrained": portfolio_mode == "optimized_fno",
+        "pit_universe": os.path.isfile(os.path.join(data_dir, "pit_universe_membership.json")),
         "snapshot": {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "cache": os.path.relpath(cache_path, REPO_ROOT),
             "fill_mode": fill_mode,
+            "portfolio_mode": portfolio_mode,
+            "fno_constrained": portfolio_mode == "optimized_fno",
+            "pit_universe": os.path.isfile(os.path.join(data_dir, "pit_universe_membership.json")),
             "sector_map": os.path.relpath(sector_map_path, REPO_ROOT) if sector_map_path else None,
         },
         "signal": "q50 (out-of-fold median quantile, PIT walk-forward)",
@@ -651,6 +745,13 @@ def build_report(horizons: Sequence[int], cache_path: str = OOF_CACHE_PATH,
             "capacity": capacity_estimate(long_only.get("weights", []), adv_lookup),
             "cost_sensitivity": sensitivity,
         }
+        if portfolio_mode == "optimized_fno":
+            fno_opt = run_optimized_fno_backtest(
+                panel, h, calendar=calendar, sector_map=sector_map,
+                adv_lookup=adv_lookup, slippage_bps=slippage_bps,
+            )
+            fno_opt["alpha_beta"] = alpha_beta(_series(fno_opt), bench_arr, ppy)
+            report["horizons"][str(h)]["fno_constrained_ls"] = fno_opt
 
         # CSCV PBO over the variant grid actually evaluated above.
         variant_series: Dict[str, np.ndarray] = {}
@@ -694,6 +795,7 @@ def main() -> None:
     parser.add_argument("--cache", default=OOF_CACHE_PATH)
     parser.add_argument("--data-dir", default=DATA_CACHE_DIR)
     parser.add_argument("--fill-mode", choices=["close", "next_open"], default="next_open")
+    parser.add_argument("--portfolio-mode", choices=["decile", "optimized_fno"], default="decile")
     default_sector_map = os.path.join(DATA_CACHE_DIR, "sector_map.json")
     parser.add_argument("--sector-map", default=default_sector_map if os.path.isfile(default_sector_map) else None)
     parser.add_argument("--write-report", action="store_true")
@@ -701,7 +803,7 @@ def main() -> None:
     args = parser.parse_args()
 
     report = build_report(args.horizons, args.cache, args.data_dir, args.slippage_bps,
-                          args.fill_mode, args.sector_map)
+                          args.fill_mode, args.sector_map, args.portfolio_mode)
     print(f"Fill mode: {report['fill_mode']} | sector map: {report['sector_map'] or 'none'}")
     print(json.dumps(report["cost_rates_bps"], indent=2))
     for h, block in report["horizons"].items():

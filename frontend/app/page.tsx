@@ -171,12 +171,16 @@ export default function Home() {
 
         <div className="flex items-center space-x-2.5 text-xs font-mono">
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
-            <Zap className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#A7ADA8] font-medium text-[11px]">PRICES: LIVE</span>
+            <Zap className={`h-3.5 w-3.5 ${currentCustomer && lastLiveSyncTime ? "text-[#159570]" : "text-[#68716C]"}`} />
+            <span className="text-[#A7ADA8] font-medium text-[11px]">
+              {currentCustomer ? (lastLiveSyncTime ? "PRICES: SYNCED" : "PRICES: NOT SYNCED") : "PRICES: LOCAL"}
+            </span>
           </div>
           <div className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-sm px-2.5 py-1.5 shadow-sm">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#159570]" />
-            <span className="text-[#A7ADA8] font-medium text-[11px]">ACCOUNT: CONNECTED</span>
+            <ShieldCheck className={`h-3.5 w-3.5 ${currentCustomer ? "text-[#159570]" : "text-[#68716C]"}`} />
+            <span className="text-[#A7ADA8] font-medium text-[11px]">
+              {currentCustomer ? "ACCOUNT: CONNECTED" : "ACCOUNT: SIGN IN"}
+            </span>
           </div>
         </div>
       </div>
@@ -196,17 +200,17 @@ export default function Home() {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="text-xs font-semibold text-[#F2F0E8]">
-                  {currentCustomer ? currentCustomer.name : "Sahitya Sharma"}
+                  {currentCustomer ? currentCustomer.name : "Personal Portfolio"}
                 </span>
                 <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#161C19] text-[#C8A96B] border border-white/[0.065]">
-                  {currentCustomer ? (currentCustomer.account_tier === "PRO_QUANT" ? "PRO" : currentCustomer.account_tier) : "PRO"}
+                  {currentCustomer ? (currentCustomer.account_tier === "PRO_QUANT" ? "PRO" : currentCustomer.account_tier) : "LOCAL"}
                 </span>
                 <span className="text-[10px] text-[#68716C] font-mono hidden sm:inline">
-                  ID: {currentCustomer ? currentCustomer.customer_id : "cust_sahitya"}
+                  ID: {currentCustomer ? currentCustomer.customer_id : "LOCAL"}
                 </span>
               </div>
               <div className="text-[11px] text-[#A7ADA8] font-mono flex items-center space-x-2 mt-0.5">
-                <span>Cash: ₹{Number(currentCustomer?.cash_balance || 500000).toLocaleString("en-IN")}</span>
+                <span>Cash: ₹{Number(currentCustomer?.cash_balance ?? 500000).toLocaleString("en-IN")}</span>
                 <span>•</span>
                 <span>Net Equity: ₹{Number(portfolio.total_equity).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
@@ -214,25 +218,25 @@ export default function Home() {
           </div>
 
           <div className="flex items-center space-x-2">
-            <div className="flex items-center space-x-1.5 bg-[#111614] border border-[#159570]/30 px-2.5 py-1 rounded text-[11px] font-mono text-[#159570]">
+            <div className={`flex items-center space-x-1.5 bg-[#111614] border px-2.5 py-1 rounded text-[11px] font-mono ${currentCustomer && lastLiveSyncTime ? "border-[#159570]/30 text-[#159570]" : "border-white/[0.08] text-[#A7ADA8]"}`}>
               <span className="flex h-1.5 w-1.5 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#159570] opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#159570]"></span>
+                {currentCustomer && lastLiveSyncTime && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#159570] opacity-75"></span>}
+                <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${currentCustomer && lastLiveSyncTime ? "bg-[#159570]" : "bg-[#68716C]"}`}></span>
               </span>
-              <span>LIVE PRICES</span>
+              <span>{currentCustomer ? (lastLiveSyncTime ? "PRICES SYNCED" : "NOT SYNCED") : "NO ACCOUNT LINKED"}</span>
               {lastLiveSyncTime && (
                 <span className="text-[#A7ADA8] text-[10px] hidden sm:inline">({lastLiveSyncTime})</span>
               )}
             </div>
 
             <button
-              onClick={() => refreshCustomerPortfolioLive()}
+              onClick={() => currentCustomer ? refreshCustomerPortfolioLive() : setIsCustomerLoginModalOpen(true)}
               disabled={isLiveSyncing}
               className="flex items-center space-x-1.5 bg-[#161C19] hover:bg-[#1F2723] text-[#F2F0E8] border border-white/[0.08] px-2.5 py-1 rounded text-xs font-sans transition-all"
-              title="Fetch fresh live quotes from Yahoo Finance"
+              title={currentCustomer ? "Fetch fresh live quotes from Yahoo Finance" : "Sign in to sync portfolio quotes"}
             >
               <RefreshCw className={`h-3 w-3 ${isLiveSyncing ? "animate-spin text-[#159570]" : "text-[#A7ADA8]"}`} />
-              <span>Refresh Quotes</span>
+              <span>{currentCustomer ? "Refresh Quotes" : "Connect Account"}</span>
             </button>
 
             <button

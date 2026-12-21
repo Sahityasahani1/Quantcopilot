@@ -12,7 +12,9 @@ import {
   Radio,
   ArrowUpRight,
   ArrowDownRight,
-  Activity
+  Activity,
+  Menu,
+  X
 } from "lucide-react";
 import { CommandPalette } from "./CommandPalette";
 import { CustomerLoginModal } from "./CustomerLoginModal";
@@ -34,7 +36,15 @@ const BENCHMARKS: BenchmarkDef[] = [
   { key: "INDIA VIX", symbol: "INDIA VIX", defaultPrice: 12.85, defaultPts: -0.42, defaultPct: -3.16 }
 ];
 
-export const Header: React.FC = () => {
+interface HeaderProps {
+  isMobileNavOpen?: boolean;
+  onToggleNavigation?: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  isMobileNavOpen = false,
+  onToggleNavigation
+}) => {
   const { 
     gnnRisk, 
     connectionStatus, 
@@ -128,12 +138,22 @@ export const Header: React.FC = () => {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full h-13 md:h-14 bg-[#0C100F] border-b border-white/[0.065] px-3 md:px-5 flex items-center justify-between text-[#F2F0E8] select-none specular-border transition-colors duration-200">
+      <header className="relative z-50 flex h-[3.25rem] w-full shrink-0 items-center justify-between border-b border-white/[0.065] bg-[#0C100F] px-2.5 text-[#F2F0E8] specular-border transition-colors duration-200 sm:px-3 md:h-14 md:px-5">
         
         {/* ================================================================= */}
         {/* LEFT: BRAND IDENTITY, WS TELEMETRY & MARKET BEACON                */}
         {/* ================================================================= */}
-        <div className="flex items-center space-x-2.5 md:space-x-3 shrink-0">
+        <div className="flex min-w-0 shrink-0 items-center space-x-2 sm:space-x-2.5 md:space-x-3">
+          <button
+            type="button"
+            onClick={onToggleNavigation}
+            aria-label={isMobileNavOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={isMobileNavOpen}
+            aria-controls="primary-navigation"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-[#111614] text-[#A7ADA8] transition-colors hover:bg-[#1B2420] hover:text-[#F2F0E8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#159570] md:hidden"
+          >
+            {isMobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
           {/* Institutional Brand Lockup */}
           <div className="flex items-center space-x-2">
             <div className="h-7 w-7 rounded-[3px] bg-[#111614] border border-white/[0.09] flex items-center justify-center font-bold text-xs tracking-wider shadow-inner">
@@ -141,10 +161,10 @@ export const Header: React.FC = () => {
               <span className="text-[#C8A96B]">C</span>
             </div>
             <div className="flex items-baseline space-x-1.5">
-              <span className="text-[13px] font-semibold tracking-tight text-[#F2F0E8] font-sans">
+              <span className="text-[11px] font-semibold tracking-tight text-[#F2F0E8] font-sans sm:text-[13px]">
                 QUANTCOPILOT
               </span>
-              <span className="text-[9px] font-mono font-medium px-1.5 py-0.2 rounded-[2px] bg-[#C8A96B]/12 text-[#C8A96B] border border-[#C8A96B]/25 uppercase tracking-wider">
+              <span className="hidden rounded-[2px] border border-[#C8A96B]/25 bg-[#C8A96B]/12 px-1.5 py-0.2 font-mono text-[9px] font-medium uppercase tracking-wider text-[#C8A96B] sm:inline">
                 AI
               </span>
             </div>
@@ -153,7 +173,7 @@ export const Header: React.FC = () => {
           <div className="h-4 w-[1px] bg-white/[0.065] hidden sm:block" />
 
           {/* Live Indian Stock Market Session Badge - Restrained Institutional */}
-          <div className="hidden sm:flex items-center space-x-2.5 bg-[#111614] border border-white/[0.065] rounded-md px-2.5 py-1 text-xs transition-all duration-200">
+          <div className="hidden items-center space-x-2.5 rounded-md border border-white/[0.065] bg-[#111614] px-2.5 py-1 text-xs transition-all duration-200 lg:flex">
             <span className="flex h-1.5 w-1.5 relative">
               {isMarketOpen ? (
                 <span className="inline-flex rounded-full h-1.5 w-1.5 bg-[#159570]" />
@@ -185,7 +205,7 @@ export const Header: React.FC = () => {
           </div>
 
           {/* Market Status Beacon */}
-          <div className="hidden xl:flex items-center space-x-1.5 bg-[#111614] border border-white/[0.065] rounded-[3px] px-2 py-0.5 text-[10px] font-sans">
+          <div className="hidden items-center space-x-1.5 rounded-[3px] border border-white/[0.065] bg-[#111614] px-2 py-0.5 font-sans text-[10px] 2xl:flex">
             <span className={`h-1.5 w-1.5 rounded-full ${
               isMarketOpen ? "bg-[#42A77A]" : isPreOpen ? "bg-[#B89655]" : "bg-[#68716C]"
             }`} />
@@ -198,7 +218,7 @@ export const Header: React.FC = () => {
         {/* ================================================================= */}
         {/* CENTER: HIGH-DENSITY LIVE MARQUEE BENCHMARK TICKER                */}
         {/* ================================================================= */}
-        <div className="hidden lg:flex items-center overflow-x-auto space-x-4 px-3 py-1 bg-[#080A09]/70 border border-white/[0.04] rounded-[3px] mx-2 text-[11px] font-mono select-none shrink">
+        <div className="mx-2 hidden min-w-0 max-w-[580px] flex-1 select-none items-center space-x-4 overflow-x-auto whitespace-nowrap rounded-[3px] border border-white/[0.04] bg-[#080A09]/70 px-3 py-1 font-mono text-[11px] 2xl:flex">
           {marqueeItems.map((idx) => {
             return (
               <div key={idx.symbol} className="flex items-center space-x-1.5 shrink-0 whitespace-nowrap">
@@ -229,7 +249,7 @@ export const Header: React.FC = () => {
           
           {/* Real-time Systemic GNN Contagion Risk Score Meter */}
           <div 
-            className="flex items-center space-x-2 bg-[#111614] border border-white/[0.065] rounded-[3px] px-2.5 py-1 text-xs"
+            className="hidden items-center space-x-2 rounded-[3px] border border-white/[0.065] bg-[#111614] px-2.5 py-1 text-xs 2xl:flex"
             title={`Overall market risk scored daily from how stocks move together (Last updated: ${gnnRisk.daily_date || 'Daily EOD'})`}
           >
             {gnnRisk.overall_system_risk < 0.35 ? (
@@ -277,11 +297,11 @@ export const Header: React.FC = () => {
           {/* Global Cmd+K Search Trigger */}
           <button
             onClick={() => setIsPaletteOpen(true)}
-            className="flex items-center space-x-1.5 bg-[#111614] hover:bg-[#1B2420] border border-white/[0.065] hover:border-white/[0.12] px-2 py-1 rounded-[3px] text-xs text-[#A7ADA8] hover:text-[#F2F0E8] transition-all"
+            className="flex h-10 w-10 items-center justify-center rounded-[3px] border border-white/[0.065] bg-[#111614] text-xs text-[#A7ADA8] transition-all hover:border-white/[0.12] hover:bg-[#1B2420] hover:text-[#F2F0E8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#159570] md:w-auto md:space-x-1.5 md:px-2 md:py-1"
             title="Search anything (Ctrl+K)"
           >
             <Search className="h-3 w-3 text-[#68716C]" />
-            <kbd className="px-1 py-0.2 text-[9px] font-mono text-[#A7ADA8] bg-[#161C19] border border-white/[0.065] rounded-[2px]">
+            <kbd className="hidden rounded-[2px] border border-white/[0.065] bg-[#161C19] px-1 py-0.2 font-mono text-[9px] text-[#A7ADA8] md:inline">
               ⌘K
             </kbd>
           </button>
@@ -290,24 +310,24 @@ export const Header: React.FC = () => {
           <div className="flex items-center space-x-1">
             <button
               onClick={() => setIsCustomerLoginModalOpen(true)}
-              className="flex items-center space-x-2 bg-[#111614] hover:bg-[#1B2420] border border-white/[0.08] hover:border-[#159570]/50 rounded-[3px] px-2.5 py-1 text-xs transition-all"
+              className="flex h-10 items-center space-x-2 rounded-[3px] border border-white/[0.08] bg-[#111614] px-2 transition-all hover:border-[#159570]/50 hover:bg-[#1B2420] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#159570] sm:px-2.5 sm:py-1"
               title="Your account and portfolio"
             >
               <div className="h-5 w-5 rounded-full bg-[#159570]/20 border border-[#159570]/40 flex items-center justify-center text-[10px] font-bold text-[#159570]">
                 {currentCustomer ? currentCustomer.name.charAt(0) : <User className="h-3 w-3" />}
               </div>
-              <div className="flex flex-col text-left">
+              <div className="hidden flex-col text-left sm:flex">
                 <div className="flex items-center space-x-1">
                   <span className="font-medium text-[11px] text-[#F2F0E8] truncate max-w-[90px] sm:max-w-[120px]">
-                    {currentCustomer ? currentCustomer.name : "Sahitya Sharma"}
+                    {currentCustomer ? currentCustomer.name : "Personal Portfolio"}
                   </span>
                   <span className="text-[8px] font-mono px-1 py-0.1 rounded-[2px] bg-[#C8A96B]/15 text-[#C8A96B] border border-[#C8A96B]/30">
-                    {currentCustomer ? (currentCustomer.account_tier === "PRO_QUANT" ? "PRO" : currentCustomer.account_tier.split("_")[0]) : "PRO"}
+                    {currentCustomer ? (currentCustomer.account_tier === "PRO_QUANT" ? "PRO" : currentCustomer.account_tier.split("_")[0]) : "LOCAL"}
                   </span>
                 </div>
                 <span className="text-[9px] font-mono text-[#68716C] flex items-center gap-1">
-                  <span className="h-1 w-1 rounded-full bg-[#159570]" />
-                  <span>Live P&amp;L</span>
+                  <span className={`h-1 w-1 rounded-full ${currentCustomer ? "bg-[#159570]" : "bg-[#68716C]"}`} />
+                  <span>{currentCustomer ? "Live P&L" : "Local portfolio"}</span>
                 </span>
               </div>
             </button>

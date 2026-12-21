@@ -7,6 +7,7 @@ import {
   ISeriesApi, 
   ColorType, 
   CandlestickData, 
+  HistogramData,
   LineData,
   CrosshairMode,
   MouseEventParams
@@ -36,9 +37,16 @@ import {
   DetectedPatternAPI,
   Point
 } from "../../types/trading";
-import { Activity, X, Cpu, ArrowUpRight } from "lucide-react";
+import { Activity, X, Cpu, ArrowUpRight, Maximize2, RefreshCw } from "lucide-react";
 import { getApiBaseUrl, getWsBaseUrl } from "../../lib/api";
-import { computeAllIndicators, SyncedIndicatorPoint } from "../../lib/indicators";
+import {
+  aggregateLiveTick,
+  CandlePoint,
+  computeAllIndicators,
+  computeHeikinAshi,
+  formatChartTimeIST,
+  SyncedIndicatorPoint,
+} from "../../lib/indicators";
 
 export const TradingTerminal: React.FC = () => {
   const {
@@ -96,6 +104,14 @@ export const TradingTerminal: React.FC = () => {
 
   // Live Hover Candle for OHLCV crosshair inspector
   const [hoverCandle, setHoverCandle] = useState<{ open: number; high: number; low: number; close: number; volume?: number; time?: string | number } | null>(null);
+  const [rawCandles, setRawCandles] = useState<CandlePoint[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyReloadKey, setHistoryReloadKey] = useState<number>(0);
+  const [liveFeedStatus, setLiveFeedStatus] = useState<"CONNECTING" | "LIVE" | "STALE" | "RECONNECTING">("CONNECTING");
+  const [liveContractStats, setLiveContractStats] = useState<{ oi?: number; volume?: number }>({});
+  const lastFeedTickRef = useRef<number>(0);
+  const [showVolume, setShowVolume] = useState<boolean>(true);
   const [syncedIndicatorPoints, setSyncedIndicatorPoints] = useState<SyncedIndicatorPoint[]>([]);
   const [hoveredIndicatorPoint, setHoveredIndicatorPoint] = useState<SyncedIndicatorPoint | null>(null);
   const timeMapRef = useRef<Map<string | number, SyncedIndicatorPoint>>(new Map());
@@ -108,8 +124,11 @@ export const TradingTerminal: React.FC = () => {
   const chartRef = useRef<IChartApi | null>(null);
   const splitChartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<any> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const splitSeriesRef = useRef<ISeriesApi<any> | null>(null);
-  const latestCandleRef = useRef<any>(null);
+  const splitLatestCandleRef = useRef<CandlePoint | null>(null);
+  const latestCandleRef = useRef<CandlePoint | null>(null);
+  const latestHaRef = useRef<CandlePoint | null>(null);
   const livePriceRef = useRef<number>(24144.10);
 
   // Indicator series refs
@@ -117,6 +136,10 @@ export const TradingTerminal: React.FC = () => {
   const ema20SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const ema200SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbUpperSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbLowerSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const stSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
 
   // Current ticker spot price
   const cleanSym = selectedFnoSymbol.replace("-EQ", "");
@@ -128,9 +151,58 @@ export const TradingTerminal: React.FC = () => {
     fetchGnnSignals();
   }, [selectedFnoSymbol, fetchFnoDepth, fetchGnnSignals]);
 
-  // Main Chart Initialization
+  // 1. Fetch candle history only when symbol / timeframe / desk changes
   useEffect(() => {
-    if (!chartContainerRef.current) return;
+    if (activeDesk === "AI_SCAN") return;
+    let isDisposed = false;
+    const queryLimit =
+      timeframe === "1D" ? 365 : timeframe === "1h" ? 250 : timeframe === "15m" ? 200 : 160;
+
+    setIsLoadingHistory(true);
+    setHistoryError(null);
+
+    fetch(
+      `${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(selectedFnoSymbol)}?timeframe=${timeframe}&limit=${queryLimit}`
+    )
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} loading history for ${selectedFnoSymbol}`);
+        }
+        return res.json();
+      })
+      .then((data: CandlestickData[]) => {
+        if (isDisposed) return;
+        if (!Array.isArray(data) || data.length === 0) {
+          setRawCandles([]);
+          setSyncedIndicatorPoints([]);
+          timeMapRef.current = new Map();
+          setHistoryError(`No candle data returned for ${selectedFnoSymbol} (${timeframe}).`);
+          return;
+        }
+        const { points, timeMap } = computeAllIndicators(data);
+        setRawCandles(data);
+        setSyncedIndicatorPoints(points);
+        timeMapRef.current = timeMap;
+        latestCandleRef.current = { ...data[data.length - 1] };
+        livePriceRef.current = data[data.length - 1].close;
+      })
+      .catch((err: any) => {
+        if (!isDisposed) {
+          setHistoryError(err?.message || "Failed to load market history.");
+        }
+      })
+      .finally(() => {
+        if (!isDisposed) setIsLoadingHistory(false);
+      });
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [selectedFnoSymbol, timeframe, activeDesk, historyReloadKey]);
+
+  // 2. Initialize Chart & ResizeObserver once per chartType/desk (no API re-fetch on indicator toggles!)
+  useEffect(() => {
+    if (activeDesk === "AI_SCAN" || !chartContainerRef.current) return;
     let isDisposed = false;
 
     if (chartRef.current) {
@@ -153,12 +225,15 @@ export const TradingTerminal: React.FC = () => {
           background: { type: ColorType.Solid, color: "#0C100F" },
           textColor: "#A7ADA8",
         },
+        localization: {
+          timeFormatter: formatChartTimeIST,
+        },
         grid: {
           vertLines: { color: "rgba(255, 255, 255, 0.04)" },
           horzLines: { color: "rgba(255, 255, 255, 0.04)" },
         },
         crosshair: { mode: CrosshairMode.Normal },
-        rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.065)", scaleMargins: { top: 0.1, bottom: 0.2 } },
+        rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.065)", scaleMargins: { top: 0.08, bottom: 0.22 } },
         timeScale: { borderColor: "rgba(255, 255, 255, 0.065)", timeVisible: true, secondsVisible: false },
       });
     } catch {
@@ -168,10 +243,7 @@ export const TradingTerminal: React.FC = () => {
     let mainSeries: ISeriesApi<any>;
     try {
       if (chartType === "LINE") {
-        mainSeries = chart.addLineSeries({
-          color: "#42A77A",
-          lineWidth: 2,
-        });
+        mainSeries = chart.addLineSeries({ color: "#42A77A", lineWidth: 2 });
       } else if (chartType === "AREA") {
         mainSeries = chart.addAreaSeries({
           topColor: "rgba(66, 167, 122, 0.3)",
@@ -188,6 +260,22 @@ export const TradingTerminal: React.FC = () => {
           wickDownColor: "#C45D62",
         });
       }
+
+      const volumeSeries = chart.addHistogramSeries({
+        priceFormat: { type: "volume" },
+        priceScaleId: "",
+      });
+      volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      volumeSeriesRef.current = volumeSeries;
+
+      ema9SeriesRef.current = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema20SeriesRef.current = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema50SeriesRef.current = chart.addLineSeries({ color: "#a855f7", lineWidth: 1, visible: false, priceLineVisible: false });
+      ema200SeriesRef.current = chart.addLineSeries({ color: "#f43f5e", lineWidth: 2, visible: false, priceLineVisible: false });
+      bbUpperSeriesRef.current = chart.addLineSeries({ color: "rgba(148, 163, 184, 0.65)", lineWidth: 1, lineStyle: 2, visible: false, priceLineVisible: false });
+      bbLowerSeriesRef.current = chart.addLineSeries({ color: "rgba(148, 163, 184, 0.65)", lineWidth: 1, lineStyle: 2, visible: false, priceLineVisible: false });
+      vwapSeriesRef.current = chart.addLineSeries({ color: "#C8A96B", lineWidth: 2, visible: false, priceLineVisible: false });
+      stSeriesRef.current = chart.addLineSeries({ color: "#159570", lineWidth: 2, visible: false, priceLineVisible: false });
     } catch {
       try { chart.remove(); } catch {}
       return;
@@ -196,53 +284,26 @@ export const TradingTerminal: React.FC = () => {
     chartRef.current = chart;
     seriesRef.current = mainSeries;
 
-    // Optional EMA Overlays
-    try {
-      if (indicators.ema9) {
-        ema9SeriesRef.current = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, title: "EMA 9" });
-      }
-      if (indicators.ema20) {
-        ema20SeriesRef.current = chart.addLineSeries({ color: "#fbbf24", lineWidth: 1, title: "EMA 20" });
-      }
-      if (indicators.ema50) {
-        ema50SeriesRef.current = chart.addLineSeries({ color: "#a855f7", lineWidth: 1, title: "EMA 50" });
-      }
-      if (indicators.ema200) {
-        ema200SeriesRef.current = chart.addLineSeries({ color: "#f43f5e", lineWidth: 2, title: "SMA 200" });
-      }
-    } catch {}
-
-    // Subscribe to crosshair move for live OHLCV inspector & indicator synchronization
     try {
       chart.subscribeCrosshairMove((param: MouseEventParams) => {
         if (isDisposed) return;
         if (param.time && param.seriesData && mainSeries) {
           try {
             const data = param.seriesData.get(mainSeries) as any;
-            if (data) {
-              if ("open" in data) {
-                setHoverCandle({
-                  open: data.open,
-                  high: data.high,
-                  low: data.low,
-                  close: data.close,
-                  time: param.time as any
-                });
-              } else if ("value" in data) {
-                setHoverCandle({
-                  open: data.value,
-                  high: data.value,
-                  low: data.value,
-                  close: data.value,
-                  time: param.time as any
-                });
-              }
-            }
-
-            // Exact match with computed indicator point
             const pt = timeMapRef.current.get(param.time as any) || timeMapRef.current.get(String(param.time));
             if (pt) {
+              setHoverCandle({
+                open: pt.open,
+                high: pt.high,
+                low: pt.low,
+                close: pt.close,
+                volume: pt.volume,
+                time: param.time as any,
+              });
               setHoveredIndicatorPoint(pt);
+            } else if (data) {
+              const val = "open" in data ? data : { open: data.value, high: data.value, low: data.value, close: data.value };
+              setHoverCandle({ ...val, time: param.time as any });
             }
           } catch {}
         } else {
@@ -250,149 +311,6 @@ export const TradingTerminal: React.FC = () => {
         }
       });
     } catch {}
-
-    // Fetch candle history (90 days for Equity desk or 1D, or standard lookback)
-    const queryLimit = activeDesk === "EQUITY" || timeframe === "1D" ? 90 : (timeframe === "1h" ? 250 : (timeframe === "15m" ? 200 : 160));
-    fetch(`${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(selectedFnoSymbol)}?timeframe=${timeframe}&limit=${queryLimit}`)
-      .then((res) => res.json())
-      .then((data: CandlestickData[]) => {
-        if (isDisposed) return;
-        if (!chartRef.current || !seriesRef.current) return;
-
-        try {
-          if (Array.isArray(data) && data.length > 0 && seriesRef.current) {
-            const { points, timeMap } = computeAllIndicators(data);
-            setSyncedIndicatorPoints(points);
-            timeMapRef.current = timeMap;
-
-            latestCandleRef.current = { ...data[data.length - 1] };
-            livePriceRef.current = data[data.length - 1].close;
-
-            if (chartType === "LINE" || chartType === "AREA") {
-              const lineData: LineData[] = data.map(d => ({ time: d.time, value: d.close }));
-              mainSeries.setData(lineData);
-            } else if (chartType === "HEIKIN_ASHI") {
-              const haData: CandlestickData[] = [];
-              for (let i = 0; i < data.length; i++) {
-                const cur = data[i];
-                const prevHa = i > 0 ? haData[i - 1] : cur;
-                const haClose = (cur.open + cur.high + cur.low + cur.close) / 4;
-                const haOpen = i === 0 ? cur.open : (prevHa.open + prevHa.close) / 2;
-                const haHigh = Math.max(cur.high, haOpen, haClose);
-                const haLow = Math.min(cur.low, haOpen, haClose);
-                haData.push({
-                  time: cur.time,
-                  open: Number(haOpen.toFixed(2)),
-                  high: Number(haHigh.toFixed(2)),
-                  low: Number(haLow.toFixed(2)),
-                  close: Number(haClose.toFixed(2))
-                });
-              }
-              mainSeries.setData(haData);
-            } else {
-              mainSeries.setData(data);
-            }
-
-            try {
-              chart.timeScale().fitContent();
-            } catch {}
-
-            if (indicators.ema9 && ema9SeriesRef.current) {
-              const ema9 = calculateEMA(data, 9);
-              ema9SeriesRef.current.setData(ema9);
-            }
-            if (indicators.ema20 && ema20SeriesRef.current) {
-              const ema20 = calculateEMA(data, 20);
-              ema20SeriesRef.current.setData(ema20);
-            }
-            if (indicators.ema50 && ema50SeriesRef.current) {
-              const ema50 = calculateEMA(data, 50);
-              ema50SeriesRef.current.setData(ema50);
-            }
-            if (indicators.ema200 && ema200SeriesRef.current) {
-              const ema200 = calculateEMA(data, Math.min(60, data.length - 1));
-              ema200SeriesRef.current.setData(ema200);
-            }
-          }
-        } catch {}
-      })
-      .catch(() => {});
-
-    // WebSocket real-time updates for high-precision live ticks
-    const ws = new WebSocket(`${getWsBaseUrl()}/ws/live-feed`);
-
-    ws.onmessage = (event) => {
-      if (isDisposed) return;
-      try {
-        const msg = JSON.parse(event.data);
-        if (!msg || msg.type !== "TICK") return;
-
-        const targetSym = selectedFnoSymbol.replace("-EQ", "").trim().toUpperCase();
-        const msgSym = (msg.symbol || "").replace("-EQ", "").trim().toUpperCase();
-        const msgClean = (msg.symbol_clean || "").replace("-EQ", "").trim().toUpperCase();
-
-        // 1. Direct stock / benchmark match
-        let isMatch = targetSym === msgSym || targetSym === msgClean;
-        let livePrice: number | null = msg.ticker ? msg.ticker.price : (msg.candle ? msg.candle.close : null);
-
-        // 2. Option contract matching (derive option price tick from underlying spot)
-        if (!isMatch && (targetSym.startsWith(msgSym) || targetSym.startsWith(msgClean))) {
-          const parts = targetSym.split(" ");
-          if (parts.length >= 3) {
-            const strike = parseFloat(parts[1]);
-            const optType = parts[2].toUpperCase();
-            if (!isNaN(strike) && livePrice != null) {
-              const spot = livePrice;
-              const intr = optType === "CE" ? Math.max(0, spot - strike) : Math.max(0, strike - spot);
-              const timeVal = Math.max(12.0, spot * 0.007);
-              livePrice = Number((intr + timeVal).toFixed(2));
-              isMatch = true;
-            }
-          }
-        }
-
-        if (isMatch && livePrice != null && seriesRef.current && !isDisposed) {
-          try {
-            const nowSec = Math.floor(Date.now() / 1000);
-            const intervalSec = timeframe === "1m" ? 60 : timeframe === "5m" ? 300 : timeframe === "15m" ? 900 : timeframe === "1h" ? 3600 : 86400;
-
-            livePriceRef.current = livePrice;
-
-            if (latestCandleRef.current) {
-              const prev = latestCandleRef.current;
-              const barTime = timeframe === "1D" ? prev.time : Math.floor(nowSec / intervalSec) * intervalSec;
-              
-              const updatedHigh = Math.max(prev.high, livePrice);
-              const updatedLow = Math.min(prev.low, livePrice);
-              const updatedBar = {
-                time: barTime,
-                open: prev.open,
-                high: Number(updatedHigh.toFixed(2)),
-                low: Number(updatedLow.toFixed(2)),
-                close: Number(livePrice.toFixed(2))
-              };
-
-              latestCandleRef.current = updatedBar;
-
-              if (chartType === "LINE" || chartType === "AREA") {
-                mainSeries.update({ time: barTime, value: Number(livePrice.toFixed(2)) });
-              } else {
-                mainSeries.update(updatedBar);
-              }
-
-              // Flash live OHLCV inspector with every small price tick
-              setHoverCandle({
-                open: prev.open,
-                high: updatedBar.high,
-                low: updatedBar.low,
-                close: updatedBar.close,
-                time: barTime
-              });
-            }
-          } catch {}
-        }
-      } catch {}
-    };
 
     const handleResize = () => {
       if (isDisposed) return;
@@ -411,9 +329,7 @@ export const TradingTerminal: React.FC = () => {
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined" && chartContainerRef.current) {
-      resizeObserver = new ResizeObserver(() => {
-        handleResize();
-      });
+      resizeObserver = new ResizeObserver(handleResize);
       resizeObserver.observe(chartContainerRef.current);
     }
 
@@ -423,20 +339,195 @@ export const TradingTerminal: React.FC = () => {
       if (resizeObserver) {
         try { resizeObserver.disconnect(); } catch {}
       }
-      try {
-        ws.close();
-      } catch {}
-      try {
-        chart.remove();
-      } catch {}
+      try { chart.remove(); } catch {}
       chartRef.current = null;
       seriesRef.current = null;
+      volumeSeriesRef.current = null;
       ema9SeriesRef.current = null;
       ema20SeriesRef.current = null;
       ema50SeriesRef.current = null;
       ema200SeriesRef.current = null;
+      bbUpperSeriesRef.current = null;
+      bbLowerSeriesRef.current = null;
+      vwapSeriesRef.current = null;
+      stSeriesRef.current = null;
     };
-  }, [selectedFnoSymbol, timeframe, chartType, indicators, activeDesk]);
+  }, [chartType, activeDesk]);
+
+  // 3. Instantly update series data & indicator visibility without re-fetching or destroying chart
+  useEffect(() => {
+    if (!chartRef.current || !seriesRef.current || rawCandles.length === 0) return;
+    try {
+      if (chartType === "LINE" || chartType === "AREA") {
+        seriesRef.current.setData(rawCandles.map((d) => ({ time: d.time, value: d.close })));
+      } else if (chartType === "HEIKIN_ASHI") {
+        const haData = computeHeikinAshi(rawCandles);
+        latestHaRef.current = haData.length > 0 ? { ...haData[haData.length - 1] } : null;
+        seriesRef.current.setData(haData);
+      } else {
+        latestHaRef.current = null;
+        seriesRef.current.setData(rawCandles);
+      }
+
+      if (volumeSeriesRef.current) {
+        volumeSeriesRef.current.applyOptions({ visible: showVolume });
+        if (showVolume) {
+          volumeSeriesRef.current.setData(
+            rawCandles.map((c) => ({
+              time: c.time,
+              value: c.volume || 0,
+              color: c.close >= c.open ? "rgba(66, 167, 122, 0.35)" : "rgba(196, 93, 98, 0.35)",
+            })) as HistogramData[]
+          );
+        }
+      }
+
+      const syncLine = (ref: React.MutableRefObject<ISeriesApi<"Line"> | null>, visible: boolean, extract: (pt: SyncedIndicatorPoint) => number) => {
+        if (!ref.current) return;
+        ref.current.applyOptions({ visible });
+        if (visible && syncedIndicatorPoints.length > 0) {
+          ref.current.setData(syncedIndicatorPoints.map((pt) => ({ time: pt.time, value: extract(pt) })));
+        }
+      };
+
+      syncLine(ema9SeriesRef, indicators.ema9, (p) => p.ema9);
+      syncLine(ema20SeriesRef, indicators.ema20, (p) => p.ema20);
+      syncLine(ema50SeriesRef, indicators.ema50, (p) => p.ema50);
+      syncLine(ema200SeriesRef, indicators.ema200, (p) => p.sma200);
+      syncLine(bbUpperSeriesRef, indicators.bollingerBands, (p) => p.bbUpper);
+      syncLine(bbLowerSeriesRef, indicators.bollingerBands, (p) => p.bbLower);
+      syncLine(vwapSeriesRef, indicators.vwap, (p) => p.vwap);
+      syncLine(stSeriesRef, indicators.supertrend, (p) => p.supertrend);
+
+      chartRef.current.timeScale().fitContent();
+    } catch {}
+  }, [rawCandles, syncedIndicatorPoints, chartType, indicators, showVolume]);
+
+  // 4. Persistent WebSocket tick stream with accurate OHLC + Heikin Ashi live bar aggregation
+  useEffect(() => {
+    if (activeDesk === "AI_SCAN") return;
+    let isDisposed = false;
+    const ws = new WebSocket(`${getWsBaseUrl()}/ws/live-feed`);
+
+    ws.onopen = () => {
+      setLiveFeedStatus("CONNECTING");
+      const symbols = [selectedFnoSymbol, selectedSplitContract].filter(Boolean);
+      ws.send(JSON.stringify({ action: "subscribe", symbols }));
+    };
+    ws.onclose = () => setLiveFeedStatus("RECONNECTING");
+    ws.onerror = () => setLiveFeedStatus("RECONNECTING");
+
+    ws.onmessage = (event) => {
+      if (isDisposed) return;
+      try {
+        const msg = JSON.parse(event.data);
+        if (!msg) return;
+        if (msg.type === "BAR" && msg.timeframe === timeframe) {
+          const barSym = String(msg.symbol || "").replace("-EQ", "").trim().toUpperCase();
+          const candle: CandlePoint = { time: Number(msg.time) as any, open: Number(msg.open), high: Number(msg.high), low: Number(msg.low), close: Number(msg.close) };
+          if (barSym === selectedFnoSymbol.replace("-EQ", "").trim().toUpperCase() && seriesRef.current) {
+            latestCandleRef.current = candle;
+            seriesRef.current.update(candle);
+          }
+          if (selectedSplitContract && barSym === selectedSplitContract.replace("-EQ", "").trim().toUpperCase() && splitSeriesRef.current) {
+            splitLatestCandleRef.current = candle;
+            splitSeriesRef.current.update(candle);
+          }
+          return;
+        }
+        if (msg.type !== "TICK") return;
+        lastFeedTickRef.current = Date.now();
+        setLiveFeedStatus(msg.ticker?.is_simulated ? "CONNECTING" : "LIVE");
+
+        const targetSym = selectedFnoSymbol.replace("-EQ", "").trim().toUpperCase();
+        const msgSym = (msg.symbol || "").replace("-EQ", "").trim().toUpperCase();
+        const msgClean = (msg.symbol_clean || "").replace("-EQ", "").trim().toUpperCase();
+        const contractSym = String(msg.ticker?.contract_symbol || msg.contract_symbol || "").trim().toUpperCase();
+        if (selectedSplitContract && contractSym === selectedSplitContract.trim().toUpperCase()) {
+          setLiveContractStats({ oi: msg.ticker?.oi, volume: msg.ticker?.volume_24h });
+        }
+
+        let isMatch = targetSym === msgSym || targetSym === msgClean;
+        let livePrice: number | null = msg.ticker ? msg.ticker.price : (msg.candle ? msg.candle.close : null);
+
+        if (isMatch && livePrice != null && seriesRef.current && latestCandleRef.current) {
+          const intervalSec =
+            timeframe === "1m" ? 60 : timeframe === "5m" ? 300 : timeframe === "15m" ? 900 : timeframe === "1h" ? 3600 : 86400;
+          livePriceRef.current = livePrice;
+          const prevRaw = latestCandleRef.current;
+          const nextRaw = aggregateLiveTick(prevRaw, livePrice, intervalSec, timeframe === "1D");
+          latestCandleRef.current = nextRaw;
+
+          if (chartType === "LINE" || chartType === "AREA") {
+            seriesRef.current.update({ time: nextRaw.time, value: nextRaw.close });
+          } else if (chartType === "HEIKIN_ASHI") {
+            const prevHa = latestHaRef.current || nextRaw;
+            const haClose = (nextRaw.open + nextRaw.high + nextRaw.low + nextRaw.close) / 4;
+            const haOpen = nextRaw.time > prevHa.time ? (prevHa.open + prevHa.close) / 2 : prevHa.open;
+            const haBar: CandlePoint = {
+              time: nextRaw.time,
+              open: Number(haOpen.toFixed(2)),
+              high: Number(Math.max(nextRaw.high, haOpen, haClose).toFixed(2)),
+              low: Number(Math.min(nextRaw.low, haOpen, haClose).toFixed(2)),
+              close: Number(haClose.toFixed(2)),
+            };
+            latestHaRef.current = haBar;
+            seriesRef.current.update(haBar);
+          } else {
+            seriesRef.current.update(nextRaw);
+          }
+
+          setHoverCandle({
+            open: nextRaw.open,
+            high: nextRaw.high,
+            low: nextRaw.low,
+            close: nextRaw.close,
+            time: nextRaw.time,
+          });
+        }
+
+        // Also update split contract chart if open
+        if (selectedSplitContract && splitSeriesRef.current && splitLatestCandleRef.current && livePrice != null) {
+          const splitClean = selectedSplitContract.replace("-EQ", "").trim().toUpperCase();
+          if (splitClean === msgSym || splitClean === msgClean || splitClean === contractSym) {
+            const optPx = livePrice;
+            const intervalSec =
+              timeframe === "1m" ? 60 : timeframe === "5m" ? 300 : timeframe === "15m" ? 900 : timeframe === "1h" ? 3600 : 86400;
+            const nextSplit = aggregateLiveTick(splitLatestCandleRef.current, optPx, intervalSec, timeframe === "1D");
+            splitLatestCandleRef.current = nextSplit;
+            splitSeriesRef.current.update(nextSplit);
+          }
+        }
+      } catch {}
+    };
+
+    return () => {
+      isDisposed = true;
+      try { ws.close(); } catch {}
+    };
+  }, [selectedFnoSymbol, timeframe, chartType, activeDesk, selectedSplitContract]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (lastFeedTickRef.current && Date.now() - lastFeedTickRef.current > 10_000) setLiveFeedStatus("STALE");
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 5. Keyboard shortcuts: Esc resets drawing tool, F fits chart view
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") {
+        setActiveTool("CURSOR");
+      } else if (e.key === "f" || e.key === "F") {
+        chartRef.current?.timeScale().fitContent();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Split Contract Chart
   useEffect(() => {
@@ -467,6 +558,9 @@ export const TradingTerminal: React.FC = () => {
           background: { type: ColorType.Solid, color: "#0C100F" },
           textColor: "#A7ADA8",
         },
+        localization: {
+          timeFormatter: formatChartTimeIST,
+        },
         grid: {
           vertLines: { color: "rgba(255, 255, 255, 0.04)" },
           horzLines: { color: "rgba(255, 255, 255, 0.04)" },
@@ -489,15 +583,16 @@ export const TradingTerminal: React.FC = () => {
     splitChartRef.current = splitChart;
     splitSeriesRef.current = splitSeries;
 
-    fetch(`${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(selectedSplitContract)}?timeframe=${timeframe}&limit=80`)
-
+    fetch(`${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(selectedSplitContract)}?timeframe=${timeframe}&limit=120`)
       .then((res) => res.json())
       .then((data: CandlestickData[]) => {
         if (isSplitDisposed) return;
         if (!splitChartRef.current || !splitSeriesRef.current) return;
         try {
-          if (data && data.length > 0 && splitSeriesRef.current) {
+          if (Array.isArray(data) && data.length > 0 && splitSeriesRef.current) {
             splitSeries.setData(data);
+            splitLatestCandleRef.current = { ...data[data.length - 1] };
+            splitChart.timeScale().fitContent();
           }
         } catch {}
       })
@@ -524,24 +619,16 @@ export const TradingTerminal: React.FC = () => {
     };
   }, [selectedSplitContract, timeframe]);
 
-  // Helper for EMA calculation
-  const calculateEMA = (candles: CandlestickData[], period: number): LineData[] => {
-    const result: LineData[] = [];
-    const k = 2 / (period + 1);
-    let ema = candles[0].close;
+  const handleFitChart = () => {
+    chartRef.current?.timeScale().fitContent();
+  };
 
-    for (let i = 0; i < candles.length; i++) {
-      const price = candles[i].close;
-      if (i === 0) {
-        ema = price;
-      } else {
-        ema = price * k + ema * (1 - k);
-      }
-      if (i >= period - 1) {
-        result.push({ time: candles[i].time, value: Number(ema.toFixed(2)) });
-      }
-    }
-    return result;
+  const handleZoomRange = (bars: number) => {
+    const chart = chartRef.current;
+    if (!chart || rawCandles.length === 0) return;
+    const to = rawCandles.length - 1;
+    const from = Math.max(0, rawCandles.length - bars);
+    chart.timeScale().setVisibleLogicalRange({ from, to });
   };
 
   const handleUndo = () => {
@@ -815,9 +902,15 @@ export const TradingTerminal: React.FC = () => {
         </div>
 
         <div className="flex items-center space-x-3 text-xs font-mono">
+          <span className={`text-[10px] font-semibold ${liveFeedStatus === "LIVE" ? "text-[#42A77A]" : liveFeedStatus === "STALE" || liveFeedStatus === "RECONNECTING" ? "text-[#C45D62]" : "text-[#D3A84C]"}`}>
+            {liveFeedStatus === "LIVE" ? "LIVE 09:15–15:30" : liveFeedStatus === "STALE" ? "STALE >10s" : liveFeedStatus === "RECONNECTING" ? "RECONNECTING" : "CONNECTING"}
+          </span>
           <span className="text-[#A7ADA8] flex items-center gap-1.5 text-[11px]">
             <Activity className="h-3.5 w-3.5 text-[#159570]" /> RISK MONITOR ACTIVE
           </span>
+          {selectedSplitContract && (liveContractStats.oi !== undefined || liveContractStats.volume !== undefined) && (
+            <span className="text-[10px] text-[#A7ADA8]">OI {liveContractStats.oi?.toLocaleString("en-IN") ?? "—"} · VOL {liveContractStats.volume?.toLocaleString("en-IN") ?? "—"}</span>
+          )}
         </div>
       </div>
 
@@ -858,6 +951,76 @@ export const TradingTerminal: React.FC = () => {
                 detectedPatternsCount={detectedPatternsCount}
               />
 
+              {/* Quick-Access Interactive Strip: Instant Overlay Pills, Zoom Presets & Fit */}
+              <div className="flex flex-wrap items-center justify-between px-3 py-1 bg-[#111614] border-b border-white/[0.065] text-[10px] font-mono shrink-0 gap-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[#68716C] mr-1">QUICK OVERLAYS:</span>
+                  {(
+                    [
+                      { key: "ema20" as const, label: "EMA20", color: "#fbbf24" },
+                      { key: "ema200" as const, label: "SMA200", color: "#f43f5e" },
+                      { key: "bollingerBands" as const, label: "BB(20)", color: "#94a3b8" },
+                      { key: "vwap" as const, label: "VWAP", color: "#C8A96B" },
+                      { key: "supertrend" as const, label: "SuperTrend", color: "#159570" },
+                      { key: "rsi" as const, label: "RSI", color: "#C8A96B" },
+                      { key: "macd" as const, label: "MACD", color: "#42A77A" },
+                    ]
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setIndicators((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                      className={`px-2 py-0.5 rounded-sm border transition-colors flex items-center gap-1 ${
+                        indicators[item.key]
+                          ? "bg-[#161C19] text-[#F2F0E8] border-[#159570]/50"
+                          : "bg-[#0C100F] text-[#68716C] border-white/[0.05] hover:text-[#A7ADA8]"
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setShowVolume((v) => !v)}
+                    className={`px-2 py-0.5 rounded-sm border transition-colors ${
+                      showVolume
+                        ? "bg-[#161C19] text-[#F2F0E8] border-[#159570]/50"
+                        : "bg-[#0C100F] text-[#68716C] border-white/[0.05] hover:text-[#A7ADA8]"
+                    }`}
+                  >
+                    VOL
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {timeframe === "1D" && (
+                    <>
+                      {[
+                        { label: "1M", bars: 22 },
+                        { label: "3M", bars: 66 },
+                        { label: "6M", bars: 130 },
+                        { label: "1Y", bars: 253 },
+                      ].map((z) => (
+                        <button
+                          key={z.label}
+                          onClick={() => handleZoomRange(z.bars)}
+                          className="px-1.5 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.06] text-[#A7ADA8] hover:text-[#F2F0E8] hover:border-white/[0.15]"
+                        >
+                          {z.label}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  <button
+                    onClick={handleFitChart}
+                    title="Reset zoom & fit all candles (Shortcut: F)"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-sm bg-[#0C100F] border border-white/[0.08] text-[#42A77A] hover:bg-[#159570]/15"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    <span>Fit (F)</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Chart Drawing Toolbar (Left Floating) */}
               <ChartToolbar
                 activeTool={activeTool}
@@ -876,6 +1039,30 @@ export const TradingTerminal: React.FC = () => {
               {/* Lightweight Chart Canvas Container & Drawing Overlay */}
               <div className="flex-1 w-full relative">
                 <div ref={chartContainerRef} className="absolute inset-0 w-full h-full" />
+
+                {isLoadingHistory && (
+                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0C100F]/65 backdrop-blur-[1px] pointer-events-none">
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded bg-[#161C19] border border-white/[0.08] text-xs text-[#A7ADA8]">
+                      <RefreshCw className="h-3.5 w-3.5 text-[#159570] animate-spin" />
+                      <span>Loading {selectedFnoSymbol} ({timeframe})...</span>
+                    </div>
+                  </div>
+                )}
+
+                {historyError && !isLoadingHistory && (
+                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0C100F]/85">
+                    <div className="flex flex-col items-center gap-2 px-4 py-3 rounded bg-[#161C19] border border-[#C45D62]/40 text-xs text-[#F2F0E8]">
+                      <span className="text-[#C45D62] font-semibold">{historyError}</span>
+                      <button
+                        onClick={() => setHistoryReloadKey((k) => k + 1)}
+                        className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#159570] hover:bg-[#0E6B50] text-xs font-sans font-semibold"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>Retry Feed</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
                 
                 {/* AI Pattern Scan Notification HUD */}
                 {patternNotification && (

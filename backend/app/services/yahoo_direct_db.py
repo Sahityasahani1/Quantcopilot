@@ -22,9 +22,13 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 
 # Complete Standard Symbol Mapping for Indian Markets and Indices
 YF_INDEX_MAP = {
+    "NIFTY": "^NSEI",
     "NIFTY 50": "^NSEI",
+    "NIFTY50": "^NSEI",
+    "NIFTY_50": "^NSEI",
     "^NSEI": "^NSEI",
     "BANKNIFTY": "^NSEBANK",
+    "NIFTYBANK": "^NSEBANK",
     "^NSEBANK": "^NSEBANK",
     "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
     "MIDCPNIFTY": "NIFTY_MIDCAP_100.NS",

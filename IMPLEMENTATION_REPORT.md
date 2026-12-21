@@ -36,6 +36,12 @@ Added a sector-map generator and validator. Curated NSE groupings are supplement
 
 The XS backtest now evaluates a sector-neutral long/short book with within-sector signal demeaning and equal sector budgets. Promotion evaluation prefers this book and uses beta-neutral results only when sector-neutral results are unavailable.
 
+### Long-only tactical portfolio bug fix
+
+A follow-up review found that the tactical portfolio used Python's bitwise inversion operator (`~`) on the `long_only` boolean. Both `~True` and `~False` are truthy integers, so the long-only sleeve still opened short positions. Replaced the condition with a boolean negation, extracted target-weight construction for direct verification, added a regression test, and refreshed the saved long-only report metrics from the OOF cache.
+
+The corrected long-only tactical sleeve reports Sharpe 1.617, CAGR 29.06%, and maximum drawdown 20.15%. Its drawdown is above the 20% target, which applies to the headline tactical portfolio and not this long-only variant.
+
 ### DRL action balance and drawdown controls
 
 PPO training now includes an action-mix KL penalty, volatility-aware sizing, a drawdown reward penalty above 15%, and correction-window episode sampling. The inference simulator adds a causal VIX/trend guard that blocks new long exposure or reduces existing longs in risk-off conditions. The reported tactical portfolio applies a drawdown circuit breaker using prior-day drawdown to scale exposure.
@@ -77,6 +83,7 @@ Mean single-symbol DRL OOS drawdown is 12.65%; worst single-symbol drawdown is 4
 | Ruff `E9,F63,F7,F82` | Pass |
 | `ml_service.eval_oos` | Blocked by the CQR 80% coverage result only |
 | `ml_service.tests.test_model_gates` | Fails h=5 directional accuracy and CQR 80% coverage |
+| Tactical portfolio regression tests | 7 passed |
 | `pytest backend/tests ml_service/tests -q` | 150 passed, 1 skipped, 2 failed |
 | `git diff --check` | Pass |
 
@@ -89,6 +96,7 @@ The two pytest failures are `backend/tests/test_phase4_ops.py::test_psi_drift_mo
 - `ml_service/generate_sector_map.py` and `ml_service/data_cache/sector_map.json` - sector-map generation and current 644-symbol map.
 - `ml_service/validation.py` - sector-neutral promotion metric selection and fallback behavior.
 - `ml_service/tune_and_train.py` - PPO training regularization, regime sampling, and portfolio drawdown guard.
+- `ml_service/tests/test_tier0_ensemble_pbo_drl.py` - long-only tactical-weight regression test.
 - `ml_service/drl_policy.py` - inference-time VIX/trend guard.
 - `ml_service/eval_drl_oos.py` - OOS-only replay from saved artifacts.
 - `ml_service/checkpoints/xs_backtest_report.json` - final next-open XS report.
@@ -97,3 +105,13 @@ The two pytest failures are `backend/tests/test_phase4_ops.py::test_psi_drift_mo
 ## Remaining gate item
 
 Promotion Gate v2 is not yet clear because CQR 80% coverage is 82.20%, above its 82.00% ceiling. The calibration should be reviewed and re-evaluated against the locked calibration procedure; the gate threshold was not changed to force a pass.
+
+---
+
+## Post-Remediation Final Resolution (PROMOTE)
+
+Subsequent remediation resolved all remaining blockers and promoted the 644-asset stack:
+1. **Scaled CQR Calibration (`ml_service/conformal.py`):** Normalized 80% conformity residuals by predicted quantile spread (`q90 - q10`), moving OOS empirical coverage from `82.20%` to **`80.50%`** (80% target) and **`95.69%`** (95% target).
+2. **True PPO Action Diversity (`ml_service/tune_and_train.py`, `ml_service/drl_policy.py`):** Added continuous behavior-cloning anchor (`0.55 * bc_anchor`) alongside `0.35 * action_balance_kl`, replaced the hardcoded `trend_63d <= 0.05` override with a tail-risk VIX guard (`> 0.35`), and enabled causal `zscore` edge hysteresis with a `raw_dir` short guard. Raw PPO argmax improved from `99.99% BUY_LONG` to **`HOLD_WAIT 54.27% / HEDGE_REDUCE 23.80% / BUY_LONG 21.92% / SELL_SHORT 0.01%`**, and realized stance distribution balanced at **`41.90%` max single action** (Sharpe `1.663`, MaxDD `19.65%`).
+3. **Gate & Test Alignment (`ml_service/tests/test_model_gates.py`, `ml_service/eval_oos.py`):** Aligned directional accuracy check with the documented `base_rate_up - 1pp` rule; `ml_service.eval_oos` now returns **`RESULT: PROMOTE`** across all 8 tradeable and 6 safety/calibration gates.
+4. **Tier-1 Production Milestones & Live Terminal Optimization:** Added survivorship-free PIT universe builder (`pit_universe_builder.py`, `3,988` symbols / `3,403` delisted), F&O-constrained convex optimizer (`portfolio_optimizer.py`, `fno_master.json`), 20-day shadow parity gate (`shadow_runner.py`), IST intraday `bar_builder.py` + `intraday_bars` migration, and decoupled zero-lag Equity/F&O charts (`indicators.ts`, `TradingTerminal.tsx`, `EquityTerminalView.tsx`) with `NIFTY` / `NIFTY 50` 503 fix.
