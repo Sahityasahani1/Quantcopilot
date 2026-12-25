@@ -225,6 +225,7 @@ export interface PredictionPayload {
   safetyChecklist?: {
     title: string;
     detail: string;
+    status?: string;
   }[];
   traderActionSummary?: string;
 }
