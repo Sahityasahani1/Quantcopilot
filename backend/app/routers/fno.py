@@ -969,13 +969,11 @@ async def get_goal_prediction(
 
     fc = await asyncio.to_thread(
         forecaster_engine.forecast,
-        lookup_sym,
-        df_hist["Close"].tolist(),
-        None,
-        None,
-        df_hist,
-        return_needed_pct,
-        86400,
+        symbol=lookup_sym,
+        prices=df_hist["Close"].tolist(),
+        df=df_hist,
+        target_return_pct=return_needed_pct,
+        timeframe_secs=86400,
     )
     fc_traj = fc.get("trajectory", [])[:days]
     feasibility = cqr_goal_feasibility(spot, target_price, fc_traj)
@@ -1011,12 +1009,82 @@ async def get_goal_prediction(
             lowerConfidence80=float(pt["lowerConfidence80"]),
         ))
 
-    q80_lo_end = float(fc_traj[-1]["lowerConfidence80"]) if fc_traj else round(spot * 0.965, 2)
-    stop_loss = round(min(spot * 0.985, q80_lo_end), 2)
+    q80_lo_end = float(fc_traj[-1]["lowerConfidence80"]) if fc_traj else None
+    if q80_lo_end is not None and q80_lo_end < spot:
+        stop_loss = round(min(spot * 0.985, q80_lo_end), 2)
+    else:
+        stop_loss = round(spot * 0.985, 2)
     qty = max(1, round(capital / max(1.0, spot)))
     feature_imp = fc.get("featureImportance", [])[:6]
     neural_trend = str(fc.get("dominantTrend", "SIDEWAYS"))
     neural_conf = float(fc.get("trendConfidence", 55.0))
+
+    risk_per_share = max(0.01, round(spot - stop_loss, 2))
+    reward_per_share = round(target_price - spot, 2)
+    rr_ratio = round(reward_per_share / risk_per_share, 2) if reward_per_share > 0 else 0.0
+    risk_pct = round((risk_per_share / max(0.01, spot)) * 100.0, 2)
+    goal_pct = round(return_needed_pct, 2)
+    feasible_status = "HIGH" if feasibility >= 70 else ("MODERATE" if feasibility >= 45 else "LOW")
+
+    q80_end_ok = q80_lo_end is not None and q80_lo_end > spot
+    trend_supports_goal = (
+        ("UP" in neural_trend.upper() and goal_pct >= 0)
+        or ("DOWN" in neural_trend.upper() and goal_pct < 0)
+        or ("SIDEWAYS" in neural_trend.upper() and abs(goal_pct) < 1.0)
+    )
+    checklist = [
+        {
+            "label": "Capital protection (stop-loss)",
+            "status": "PASS" if risk_pct <= 3.0 else ("WARN" if risk_pct <= 5.0 else "FAIL"),
+            "detail": (
+                f"Stop-loss at \u20b9{stop_loss:.2f} caps loss at {risk_pct:.2f}% per share. "
+                f"At {qty} shares this risks \u20b9{risk_per_share * qty:,.0f} of \u20b9{capital:,.0f} capital."
+            ),
+        },
+        {
+            "label": "Reward vs risk",
+            "status": "PASS" if rr_ratio >= 2.0 else ("WARN" if rr_ratio >= 1.0 else "FAIL"),
+            "detail": (
+                f"Target \u20b9{target_price:.2f} offers \u20b9{reward_per_share:.2f} reward vs \u20b9{risk_per_share:.2f} risk per share"
+                + (f" (1 : {rr_ratio:.2f})." if rr_ratio > 0 else " (target is at or below spot).")
+            ),
+        },
+        {
+            "label": "Model range supports goal",
+            "status": "PASS" if q80_end_ok else "WARN",
+            "detail": (
+                f"80% likely lower bound at day {days} is \u20b9{q80_lo_end:.2f}, which is above current price."
+                if q80_end_ok
+                else (
+                    f"80% likely range at day {days} does not stay above \u20b9{spot:.2f}; hitting the goal is not the base case."
+                    if q80_lo_end is not None
+                    else "Model did not return an 80% range for the requested horizon."
+                )
+            ),
+        },
+        {
+            "label": "Trend alignment",
+            "status": "PASS" if trend_supports_goal else "WARN",
+            "detail": f"Model trend reads {neural_trend} at {neural_conf:.1f}% confidence against a {goal_pct:+.2f}% goal.",
+        },
+    ]
+    diagnosis = (
+        f"Goal requires a {goal_pct:+.2f}% move to \u20b9{target_price:.2f} in {days} days. "
+        f"CQR range feasibility is {feasibility:.1f}/100 ({feasible_status}). "
+        f"Model trend: {neural_trend} ({neural_conf:.1f}% confidence)."
+        + (
+            " The model's 80% range supports the goal path."
+            if q80_end_ok and trend_supports_goal
+            else " The model's range or trend does not clearly support the goal; size down or extend the horizon."
+        )
+    )
+    trader_summary = (
+        f"{clean_sym}: reference entry \u20b9{spot:.2f}, stop-loss \u20b9{stop_loss:.2f}, target \u20b9{target_price:.2f}, "
+        f"suggested size {qty} shares for \u20b9{capital:,.0f} capital. Risk-reward 1 : {rr_ratio:.2f}."
+        if rr_ratio > 0
+        else f"{clean_sym}: reference entry \u20b9{spot:.2f}, stop-loss \u20b9{stop_loss:.2f}, target \u20b9{target_price:.2f}, "
+        f"suggested size {qty} shares for \u20b9{capital:,.0f} capital. Target does not exceed spot, so reward-risk is unfavourable."
+    )
 
     return GoalPredictionResponseSchema(
         symbol=clean_sym,
@@ -1039,4 +1107,7 @@ async def get_goal_prediction(
         featureImportance=feature_imp,
         neuralTrend=neural_trend,
         neuralConfidence=neural_conf,
+        feasibilityDiagnosis=diagnosis,
+        safetyChecklist=checklist,
+        traderActionSummary=trader_summary,
     )

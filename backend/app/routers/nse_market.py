@@ -1,7 +1,11 @@
 import os
 import io
+import csv
+import re
+import sys
 import json
 import time
+import asyncio
 import logging
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
@@ -28,8 +32,16 @@ from app.schemas import (
     MasterSyncResponseSchema,
     DBSyncStatsSchema,
     DirectDBSyncResponseSchema,
-    SyncSingleStockResponseSchema
+    SyncSingleStockResponseSchema,
+    NseOverviewSchema,
+    NseOverviewFundamentalsSchema,
+    NseFiiDiiSchema,
+    NseSurveillanceResponseSchema,
+    SurveillanceItemSchema,
+    SurveillanceCountsSchema,
 )
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 
 router: APIRouter = APIRouter(prefix="/nse", tags=["Indian Market Feed"])
 
@@ -939,5 +951,742 @@ async def sync_securities_master(
         bse_count=bse_count,
         message="Exchange master synchronization task dispatched to background worker.",
     )
+
+
+# ============================================================================
+# LIVE STOCK OVERVIEW & SURVEILLANCE (truthful, cached, explicit unavailable)
+# ============================================================================
+
+_NSE_LIVE_CACHE: Dict[str, Dict[str, Any]] = {}
+
+CIRCUIT_BAND_PCT_DEFAULT = 10.0
+NSE_FII_DII_URL = "https://www.nseindia.com/api/fiidiiTradeReact"
+NSE_FO_BAN_URL = "https://archives.nseindia.com/content/fo/fo_secban.csv"
+NSE_ASM_URL = "https://www.nseindia.com/api/reportASM?csv=true"
+NSE_GSM_URL = "https://www.nseindia.com/api/reportGSM?csv=true"
+NSE_LIVE_HEADERS = {
+    **HTTP_HEADERS,
+    "Accept": "application/json, text/csv, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.nseindia.com/",
+}
+
+
+def _cache_get(key: str, ttl_secs: float) -> Optional[Any]:
+    entry = _NSE_LIVE_CACHE.get(key)
+    if entry and (time.time() - float(entry.get("ts", 0.0))) <= ttl_secs:
+        return entry.get("value")
+    return None
+
+
+def _cache_set(key: str, value: Any) -> None:
+    _NSE_LIVE_CACHE[key] = {"ts": time.time(), "value": value}
+
+
+def _canonical_nse_symbol(symbol: str) -> str:
+    clean = symbol.replace("-EQ", "").strip().upper()
+    if clean in ("NIFTY50", "NIFTY_50"):
+        return "NIFTY 50"
+    if clean == "NIFTY":
+        return "NIFTY 50"
+    if clean in ("NIFTYBANK", "BANK NIFTY"):
+        return "BANKNIFTY"
+    return clean
+
+
+def _resolve_yf_symbol(clean_sym: str) -> str:
+    if clean_sym in TICKER_YF_MAP:
+        return TICKER_YF_MAP[clean_sym]
+    return resolve_yahoo_symbol(clean_sym)
+
+
+def _get_live_state_tick(clean_sym: str) -> Optional[Dict[str, Any]]:
+    try:
+        from app.routers.websocket import manager
+    except Exception:
+        return None
+    keys = [clean_sym]
+    if clean_sym == "NIFTY 50":
+        keys.extend(["NIFTY50", "NIFTY", "NIFTY 50"])
+    if clean_sym == "BANKNIFTY":
+        keys.extend(["NIFTYBANK"])
+    for key in keys:
+        tick = manager.live_state.get(key)
+        if tick and float(tick.get("price", 0.0) or 0.0) > 0.0:
+            return dict(tick)
+    return None
+
+
+def _safe_float(value: Any) -> Optional[float]:
+    try:
+        if value is None:
+            return None
+        num = float(value)
+        if not np.isfinite(num):
+            return None
+        return num
+    except Exception:
+        return None
+
+
+def _safe_int(value: Any) -> Optional[int]:
+    num = _safe_float(value)
+    return int(num) if num is not None else None
+
+
+def _fetch_fii_dii_live() -> Dict[str, Any]:
+    """Fetches the latest NSE FII/DII cash-market net flows. Raises on failure."""
+    sess = requests.Session()
+    try:
+        sess.get("https://www.nseindia.com", headers=NSE_LIVE_HEADERS, timeout=8)
+    except Exception:
+        pass
+    resp = sess.get(NSE_FII_DII_URL, headers=NSE_LIVE_HEADERS, timeout=10)
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("Empty FII/DII payload from NSE")
+
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        raw_date = str(item.get("date") or "").strip()
+        if not raw_date:
+            continue
+        cat = str(item.get("category") or "").upper()
+        net = _safe_float(item.get("netValue"))
+        if net is None:
+            buy = _safe_float(item.get("buyValue"))
+            sell = _safe_float(item.get("sellValue"))
+            if buy is not None and sell is not None:
+                net = round(buy - sell, 2)
+        if net is None:
+            continue
+        iso_date = raw_date
+        for fmt in ("%d-%b-%Y", "%d-%b-%y", "%d-%m-%Y"):
+            try:
+                from datetime import datetime as _dt
+                iso_date = _dt.strptime(raw_date, fmt).strftime("%Y-%m-%d")
+                break
+            except ValueError:
+                continue
+        row = by_date.setdefault(iso_date, {"date": iso_date})
+        if "FII" in cat or "FPI" in cat:
+            row["fii_net"] = round(net, 2)
+        elif "DII" in cat:
+            row["dii_net"] = round(net, 2)
+
+    if not by_date:
+        raise ValueError("No parseable FII/DII rows in NSE payload")
+    latest_date = sorted(by_date.keys())[-1]
+    row = by_date[latest_date]
+    if row.get("fii_net") is None and row.get("dii_net") is None:
+        raise ValueError("Latest FII/DII row missing both FII and DII net values")
+    return {
+        "date": latest_date,
+        "fii_net": row.get("fii_net"),
+        "dii_net": row.get("dii_net"),
+        "available": True,
+        "source": "nse_fiidiiTradeReact",
+        "reason": None,
+    }
+
+
+def _load_cached_fii_dii() -> Optional[Dict[str, Any]]:
+    csv_path = os.path.join(DATA_CACHE_DIR, "macro", "FII_DII.csv")
+    if not os.path.exists(csv_path):
+        return None
+    try:
+        df = pd.read_csv(csv_path)
+        if df.empty or "Date" not in df.columns:
+            return None
+        row = df.dropna(subset=["Date"]).iloc[-1]
+        fii_net = _safe_float(row.get("fii_net"))
+        dii_net = _safe_float(row.get("dii_net"))
+        if fii_net is None and dii_net is None:
+            return None
+        return {
+            "date": str(row.get("Date"))[:10],
+            "fii_net": round(fii_net, 2) if fii_net is not None else None,
+            "dii_net": round(dii_net, 2) if dii_net is not None else None,
+            "available": True,
+            "source": "local_cache_fii_dii_csv",
+            "reason": None,
+        }
+    except Exception:
+        return None
+
+
+def get_fii_dii_snapshot() -> Dict[str, Any]:
+    cached = _cache_get("fii_dii", 600.0)
+    if cached is not None:
+        return cached
+    try:
+        result = _fetch_fii_dii_live()
+        _cache_set("fii_dii", result)
+        return result
+    except Exception as exc:
+        logging.warning(f"Live FII/DII fetch failed: {exc}")
+        fallback = _load_cached_fii_dii()
+        if fallback is not None:
+            _cache_set("fii_dii", fallback)
+            return fallback
+        result = {
+            "date": None,
+            "fii_net": None,
+            "dii_net": None,
+            "available": False,
+            "source": None,
+            "reason": f"Live NSE FII/DII feed unavailable: {type(exc).__name__}",
+        }
+        return result
+
+
+def _fetch_yahoo_bundle_sync(clean_sym: str) -> Dict[str, Any]:
+    """Blocking Yahoo Finance fetch for live quote OHLCV, fundamentals and option-chain metrics."""
+    yf_sym = _resolve_yf_symbol(clean_sym)
+    tk = yf.Ticker(yf_sym)
+
+    quote: Dict[str, Any] = {}
+    history_df: Optional[pd.DataFrame] = None
+    try:
+        history_df = tk.history(period="6mo", interval="1d", auto_adjust=False)
+        if history_df is not None and isinstance(history_df.columns, pd.MultiIndex):
+            history_df.columns = [c[0] for c in history_df.columns]
+    except Exception as exc:
+        logging.warning(f"Yahoo history fetch failed for {clean_sym}: {exc}")
+        history_df = None
+
+    try:
+        fi = tk.fast_info
+        def _fi(key: str) -> Optional[float]:
+            try:
+                return _safe_float(fi[key])
+            except Exception:
+                try:
+                    return _safe_float(getattr(fi, key, None))
+                except Exception:
+                    return None
+        quote.update({
+            "last_price": _fi("last_price"),
+            "prev_close": _fi("previous_close"),
+            "open": _fi("open"),
+            "high": _fi("day_high"),
+            "low": _fi("day_low"),
+            "volume": _fi("last_volume"),
+            "fifty_two_week_high": _fi("fifty_two_week_high"),
+            "fifty_two_week_low": _fi("fifty_two_week_low"),
+        })
+        quote = {k: v for k, v in quote.items() if v is not None}
+    except Exception:
+        pass
+
+    closes: List[float] = []
+    if history_df is not None and not history_df.empty:
+        closes = [float(x) for x in pd.to_numeric(history_df["Close"], errors="coerce").dropna().tolist()]
+        if closes:
+            last_row = history_df.iloc[-1]
+            quote.setdefault("last_price", _safe_float(last_row.get("Close")))
+            if len(closes) >= 2:
+                quote.setdefault("prev_close", closes[-2])
+            quote.setdefault("open", _safe_float(last_row.get("Open")))
+            quote.setdefault("high", _safe_float(last_row.get("High")))
+            quote.setdefault("low", _safe_float(last_row.get("Low")))
+            quote.setdefault("volume", _safe_float(last_row.get("Volume")))
+        # 52-week range from daily highs/lows over the last ~252 sessions
+        tail = history_df.tail(252)
+        try:
+            q_hi = pd.to_numeric(tail["High"], errors="coerce").max()
+            q_lo = pd.to_numeric(tail["Low"], errors="coerce").min()
+            if _safe_float(q_hi) is not None:
+                quote.setdefault("fifty_two_week_high", _safe_float(q_hi))
+            if _safe_float(q_lo) is not None:
+                quote.setdefault("fifty_two_week_low", _safe_float(q_lo))
+        except Exception:
+            pass
+    # Prefer explicit values over None placeholders
+    quote = {k: v for k, v in quote.items() if v is not None}
+
+    info: Dict[str, Any] = {}
+    try:
+        raw_info = tk.info
+        if isinstance(raw_info, dict):
+            info = raw_info
+    except Exception as exc:
+        logging.warning(f"Yahoo fundamentals fetch failed for {clean_sym}: {exc}")
+        info = {}
+
+    def _roe_pct(raw: Any) -> Optional[float]:
+        val = _safe_float(raw)
+        if val is None:
+            return None
+        return round(val * 100.0, 2) if abs(val) <= 1.5 else round(val, 2)
+
+    def _div_yield_pct(raw: Any) -> Optional[float]:
+        val = _safe_float(raw)
+        if val is None:
+            return None
+        return round(val, 2) if abs(val) <= 100.0 else None
+
+    def _d2e_ratio(raw: Any) -> Optional[float]:
+        val = _safe_float(raw)
+        if val is None:
+            return None
+        # yfinance reports debtToEquity as a percentage (e.g. 44.3 => 0.44x)
+        return round(val / 100.0, 3) if abs(val) > 5.0 else round(val, 3)
+
+    fundamentals: Dict[str, Any] = {
+        "company_name": info.get("longName") or info.get("shortName"),
+        "sector": info.get("sector"),
+        "market_cap": _safe_float(info.get("marketCap")),
+        "pe_ratio": _safe_float(info.get("trailingPE")) or _safe_float(info.get("forwardPE")),
+        "pb_ratio": _safe_float(info.get("priceToBook")),
+        "industry_pe": None,
+        "debt_to_equity": _d2e_ratio(info.get("debtToEquity")),
+        "roe": _roe_pct(info.get("returnOnEquity")),
+        "eps_ttm": _safe_float(info.get("trailingEps")),
+        "dividend_yield": _div_yield_pct(info.get("dividendYield")),
+    }
+    any_fundamental = any(v is not None for k, v in fundamentals.items() if k not in ("industry_pe",))
+    fundamentals["available"] = bool(any_fundamental)
+    fundamentals["source"] = "yfinance_info" if any_fundamental else None
+    for k in ("fiftyTwoWeekHigh", "fiftyTwoWeekLow"):
+        val = _safe_float(info.get(k))
+        if val is not None:
+            out_key = "fifty_two_week_high" if k == "fiftyTwoWeekHigh" else "fifty_two_week_low"
+            quote.setdefault(out_key, val)
+
+    # Option-chain derived PCR and Max Pain (null when live OI is unavailable)
+    pcr_ratio: Optional[float] = None
+    max_pain_strike: Optional[float] = None
+    try:
+        exps = list(getattr(tk, "options", []) or [])
+        if exps:
+            chain = tk.option_chain(exps[0])
+            cdf, pdf = chain.calls, chain.puts
+            if cdf is not None and pdf is not None and not cdf.empty and not pdf.empty:
+                merged = pd.merge(cdf, pdf, on="strike", suffixes=("_c", "_p"), how="inner")
+                if not merged.empty:
+                    call_oi = pd.to_numeric(merged.get("openInterest_c"), errors="coerce").fillna(0.0)
+                    put_oi = pd.to_numeric(merged.get("openInterest_p"), errors="coerce").fillna(0.0)
+                    tot_call = float(call_oi.sum())
+                    tot_put = float(put_oi.sum())
+                    if tot_call > 0 and tot_put > 0:
+                        pcr_ratio = round(tot_put / tot_call, 3)
+                    if tot_call + tot_put > 0:
+                        from ml_service.options_math import compute_max_pain
+                        strikes = pd.to_numeric(merged["strike"], errors="coerce").fillna(0.0).tolist()
+                        max_pain_strike = round(float(compute_max_pain(strikes, call_oi.tolist(), put_oi.tolist())), 2)
+    except Exception as exc:
+        logging.info(f"Yahoo option chain unavailable for {clean_sym}: {exc}")
+
+    return {
+        "quote": quote,
+        "closes": closes,
+        "fundamentals": fundamentals,
+        "pcr_ratio": pcr_ratio,
+        "max_pain_strike": max_pain_strike,
+    }
+
+
+def _compute_rsi_status(rsi: Optional[float]) -> Optional[str]:
+    if rsi is None:
+        return None
+    if rsi >= 70:
+        return "OVERBOUGHT"
+    if rsi <= 30:
+        return "OVERSOLD"
+    if rsi >= 55:
+        return "BULLISH"
+    if rsi <= 45:
+        return "BEARISH"
+    return "NEUTRAL"
+
+
+def _compute_rsi_from_closes(closes: List[float]) -> Optional[float]:
+    if not closes or len(closes) < 15:
+        return None
+    try:
+        from ml_service.ai_audit_service import compute_rsi_14
+        val = compute_rsi_14(np.asarray(closes, dtype=np.float64))
+        return round(float(val), 2)
+    except Exception:
+        return None
+
+
+async def _fetch_pg_last_candles(pg_pool, clean_sym: str) -> Optional[Dict[str, Any]]:
+    if pg_pool is None:
+        return None
+    try:
+        async with pg_pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT date, open_price, high_price, low_price, close_price, volume
+                FROM historical_stock_data
+                WHERE symbol = $1 OR symbol = $2
+                ORDER BY date DESC
+                LIMIT 25
+                """,
+                clean_sym,
+                f"{clean_sym}-EQ",
+            )
+        if not rows or len(rows) < 1:
+            return None
+        ordered = list(reversed(rows))
+        last = ordered[-1]
+        prev_close = float(ordered[-2]["close_price"]) if len(ordered) >= 2 else None
+        return {
+            "last_price": float(last["close_price"]),
+            "prev_close": prev_close,
+            "open": float(last["open_price"]),
+            "high": float(last["high_price"]),
+            "low": float(last["low_price"]),
+            "volume": int(last["volume"] or 0),
+            "date": str(last["date"]),
+            "closes": [float(r["close_price"]) for r in ordered],
+        }
+    except Exception as exc:
+        logging.info(f"PG candle lookup failed for overview {clean_sym}: {exc}")
+        return None
+
+
+@router.get("/overview/{symbol}", response_model=NseOverviewSchema)
+async def get_nse_stock_overview(symbol: str, pg_pool=Depends(get_pg_pool)) -> NseOverviewSchema:
+    """
+    Live stock overview: OHLCV, previous close, circuit bands derived from prev close,
+    fundamentals from Yahoo Finance (null when missing), PCR/Max Pain from the live option
+    chain (null when unavailable), FII/DII flows (cached, explicit unavailable), and RSI.
+    """
+    clean_sym = _canonical_nse_symbol(symbol)
+    cache_key = f"overview:{clean_sym}"
+    cached = _cache_get(cache_key, 120.0)
+    if cached is not None:
+        return cached
+
+    live_tick = _get_live_state_tick(clean_sym)
+    yahoo_bundle: Optional[Dict[str, Any]] = None
+    yahoo_error: Optional[str] = None
+    bundle_key = f"yahoo_bundle:{clean_sym}"
+    yahoo_bundle = _cache_get(bundle_key, 300.0)
+    if yahoo_bundle is None:
+        try:
+            yahoo_bundle = await asyncio.wait_for(
+                asyncio.to_thread(_fetch_yahoo_bundle_sync, clean_sym), timeout=20.0
+            )
+            _cache_set(bundle_key, yahoo_bundle)
+        except Exception as exc:
+            yahoo_error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            yahoo_bundle = None
+
+    quote: Dict[str, Any] = dict(yahoo_bundle.get("quote", {})) if yahoo_bundle else {}
+    fundamentals = dict(yahoo_bundle.get("fundamentals", {})) if yahoo_bundle else {
+        "company_name": None, "sector": None, "market_cap": None, "pe_ratio": None,
+        "pb_ratio": None, "industry_pe": None, "debt_to_equity": None, "roe": None,
+        "eps_ttm": None, "dividend_yield": None, "available": False, "source": None,
+    }
+    closes: List[float] = list(yahoo_bundle.get("closes", [])) if yahoo_bundle else []
+    pcr_ratio = yahoo_bundle.get("pcr_ratio") if yahoo_bundle else None
+    max_pain_strike = yahoo_bundle.get("max_pain_strike") if yahoo_bundle else None
+
+    data_source = "yfinance"
+    is_simulated = False
+    reason = None
+    if live_tick is not None:
+        tick_is_simulated = bool(live_tick.get("is_simulated", False))
+        has_real_yahoo_quote = bool(yahoo_bundle is not None and _safe_float(quote.get("last_price")) is not None)
+        if not tick_is_simulated or not has_real_yahoo_quote:
+            # Use the websocket tick only when it is real, or when no real quote exists
+            # (in which case simulated ticks stay flagged via is_simulated=True).
+            data_source = str(live_tick.get("data_source") or "ws_live_state")
+            is_simulated = tick_is_simulated
+            live_price = _safe_float(live_tick.get("price"))
+            if live_price is not None and live_price > 0:
+                quote["last_price"] = live_price
+            for live_key, q_key in (
+                ("prev_close", "prev_close"), ("open_price", "open"), ("day_high", "high"),
+                ("day_low", "low"), ("volume_24h", "volume"),
+                ("fifty_two_week_high", "fifty_two_week_high"), ("fifty_two_week_low", "fifty_two_week_low"),
+            ):
+                val = _safe_float(live_tick.get(live_key))
+                if val is not None:
+                    quote[q_key] = val
+        if not fundamentals.get("company_name") and live_tick.get("company_name"):
+            fundamentals["company_name"] = live_tick.get("company_name")
+
+    # Historical fallback when live quote sources are unavailable
+    if quote.get("last_price") is None:
+        pg_data = await _fetch_pg_last_candles(pg_pool, clean_sym)
+        if pg_data is not None and pg_data.get("last_price"):
+            quote.update({k: pg_data[k] for k in ("last_price", "prev_close", "open", "high", "low", "volume") if pg_data.get(k) is not None})
+            if not closes and pg_data.get("closes"):
+                closes = pg_data["closes"]
+            data_source = "postgres_daily_close"
+        else:
+            try:
+                df_hist = await asyncio.to_thread(load_symbol_history_df_safe, clean_sym, 60)
+            except Exception:
+                df_hist = None
+            if df_hist is not None and not df_hist.empty and "Close" in df_hist.columns:
+                hist_closes = [float(x) for x in pd.to_numeric(df_hist["Close"], errors="coerce").dropna().tolist()]
+                if hist_closes:
+                    last_row = df_hist.iloc[-1]
+                    quote.setdefault("last_price", hist_closes[-1])
+                    if len(hist_closes) >= 2:
+                        quote.setdefault("prev_close", hist_closes[-2])
+                    quote.setdefault("open", _safe_float(last_row.get("Open")))
+                    quote.setdefault("high", _safe_float(last_row.get("High")))
+                    quote.setdefault("low", _safe_float(last_row.get("Low")))
+                    quote.setdefault("volume", _safe_float(last_row.get("Volume")))
+                    if not closes:
+                        closes = hist_closes
+                    data_source = "historical_daily_close"
+
+    if quote.get("last_price") is None:
+        if settings.DATA_STRICT_MODE:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Live market overview unavailable for {clean_sym} in DATA_STRICT_MODE ({yahoo_error or 'no live feed'}).",
+            )
+        data_source = "unavailable"
+        reason = f"Live quote feed unavailable ({yahoo_error or 'no ticker or history source'})."
+
+    if settings.DATA_STRICT_MODE and yahoo_bundle is None and (live_tick is None or is_simulated):
+        raise HTTPException(
+            status_code=503,
+            detail=f"Live market overview unavailable for {clean_sym} in DATA_STRICT_MODE ({yahoo_error or 'no live feed'}).",
+        )
+
+    last_price = _safe_float(quote.get("last_price"))
+    prev_close = _safe_float(quote.get("prev_close"))
+    open_p = _safe_float(quote.get("open"))
+    high_p = _safe_float(quote.get("high"))
+    low_p = _safe_float(quote.get("low"))
+    volume = _safe_int(quote.get("volume"))
+    change = round(last_price - prev_close, 2) if (last_price is not None and prev_close not in (None, 0)) else None
+    change_pct = round((change / prev_close) * 100.0, 2) if (change is not None and prev_close) else None
+
+    band_pct = CIRCUIT_BAND_PCT_DEFAULT
+    lower_circuit = round(prev_close * (1.0 - band_pct / 100.0), 2) if prev_close else None
+    upper_circuit = round(prev_close * (1.0 + band_pct / 100.0), 2) if prev_close else None
+
+    latest_rsi = _compute_rsi_from_closes(closes)
+    rsi_status = _compute_rsi_status(latest_rsi)
+
+    fii_dii_raw = await asyncio.to_thread(get_fii_dii_snapshot)
+    fii_dii = NseFiiDiiSchema(**fii_dii_raw)
+
+    schema = NseOverviewSchema(
+        symbol=clean_sym,
+        exchange="BSE" if clean_sym == "SENSEX" else "NSE",
+        company_name=fundamentals.get("company_name") or quote.get("company_name"),
+        last_price=last_price,
+        prev_close=prev_close,
+        open=round(open_p, 2) if open_p is not None else None,
+        high=round(high_p, 2) if high_p is not None else None,
+        low=round(low_p, 2) if low_p is not None else None,
+        volume=volume,
+        change=change,
+        change_pct=change_pct,
+        fifty_two_week_high=_safe_float(quote.get("fifty_two_week_high")),
+        fifty_two_week_low=_safe_float(quote.get("fifty_two_week_low")),
+        lower_circuit=lower_circuit,
+        upper_circuit=upper_circuit,
+        circuit_band_pct=band_pct if prev_close else None,
+        pcr_ratio=pcr_ratio,
+        max_pain_strike=max_pain_strike,
+        latest_rsi=latest_rsi,
+        rsi_status=rsi_status,
+        fundamentals=NseOverviewFundamentalsSchema(**fundamentals),
+        fii_dii=fii_dii,
+        is_simulated=is_simulated,
+        data_source=data_source,
+        reason=reason,
+        as_of=datetime.now(IST_OFFSET).isoformat(),
+    )
+    _cache_set(cache_key, schema)
+    return schema
+
+
+def load_symbol_history_df_safe(symbol: str, tail_bars: int = 60):
+    try:
+        from ml_service.ai_audit_service import load_symbol_history_df
+        return load_symbol_history_df(symbol, tail_bars=tail_bars)
+    except Exception:
+        return None
+
+
+# ---------------------------- Surveillance feeds ----------------------------
+
+def _parse_fo_ban_csv(text: str) -> Dict[str, Any]:
+    rows = list(csv.reader(io.StringIO(text)))
+    ban_date: Optional[str] = None
+    symbols: List[str] = []
+    for row in rows:
+        if not row:
+            continue
+        first = str(row[0]).strip()
+        if not first:
+            continue
+        if ban_date is None:
+            m = re.search(r"(\d{2}-[A-Za-z]{3}-\d{4})", first)
+            if m:
+                ban_date = m.group(1).upper()
+        if first.isdigit() and len(row) >= 2:
+            sym = str(row[1]).strip().upper()
+            if sym and sym not in symbols:
+                symbols.append(sym)
+    return {"ban_date": ban_date, "symbols": symbols}
+
+
+def _parse_stage_list_csv(text: str, framework: str) -> List[Dict[str, Any]]:
+    rows = list(csv.reader(io.StringIO(text)))
+    items: List[Dict[str, Any]] = []
+    seen: set = set()
+    section = ""
+    for row in rows:
+        if not row:
+            continue
+        cells = [str(c or "").strip() for c in row]
+        first = cells[0]
+        if not first:
+            continue
+        if first.lower() in ("long term", "short term"):
+            section = first
+            continue
+        if not first.isdigit():
+            continue
+        if len(cells) < 5:
+            continue
+        symbol = cells[1].upper()
+        if not symbol or symbol in seen:
+            continue
+        seen.add(symbol)
+        name = cells[2] or None
+        raw_stage = cells[4]
+        cleaned = re.sub(r"\s*\(\d+\)\s*$", "", raw_stage).strip()
+        if framework == "ASM":
+            scope = "Short-term" if (cleaned.upper().startswith("STASM") or section.lower() == "short term") else "Long-term"
+            numeral = cleaned.split("-")[-1].strip().upper() if "-" in cleaned else ""
+            roman = {"I": "1", "II": "2", "III": "3", "IV": "4", "V": "5"}.get(numeral, "1")
+            stage = f"ASM_STAGE_{roman}"
+            label = f"{scope} ASM Stage {numeral or 'I'}"
+        else:
+            # NSE GSM stage values look like "GSM - 0 (99)", "GSM - VI (6)",
+            # "IBC - Receipt & GSM 0 (62)" or "ESM I & GSM 0 (36)".
+            m = re.search(r"GSM\s*-?\s*(?:STAGE\s*)?(\d+|[IVX]+)\b", cleaned, flags=re.IGNORECASE)
+            raw_level = m.group(1).upper() if m else "0"
+            roman_levels = {
+                "0": "0", "I": "1", "II": "2", "III": "3", "IV": "4",
+                "V": "5", "VI": "6", "VII": "7", "VIII": "8",
+            }
+            level = roman_levels.get(raw_level, raw_level if raw_level.isdigit() else "0")
+            stage = f"GSM_STAGE_{level}"
+            label = cleaned if cleaned else f"GSM Stage {level}"
+        items.append({
+            "symbol": symbol,
+            "name": name,
+            "framework": framework,
+            "stage": stage,
+            "stage_label": label,
+            "detail": raw_stage,
+        })
+    items.sort(key=lambda x: x["symbol"])
+    return items
+
+
+def _http_get_text(url: str, timeout: int = 12) -> str:
+    sess = requests.Session()
+    try:
+        sess.get("https://www.nseindia.com", headers=NSE_LIVE_HEADERS, timeout=6)
+    except Exception:
+        pass
+    resp = sess.get(url, headers=NSE_LIVE_HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    resp.encoding = resp.encoding or "utf-8"
+    return resp.text
+
+
+def _get_surveillance_sync() -> NseSurveillanceResponseSchema:
+    cached = _cache_get("surveillance", 900.0)
+    if cached is not None:
+        return cached
+
+    sources: Dict[str, str] = {}
+    reasons: List[str] = []
+
+    fo_ban_date: Optional[str] = None
+    fo_ban: List[Dict[str, Any]] = []
+    try:
+        parsed = _parse_fo_ban_csv(_http_get_text(NSE_FO_BAN_URL))
+        fo_ban_date = parsed["ban_date"]
+        fo_ban = [
+            {
+                "symbol": sym,
+                "name": None,
+                "framework": "FNO_BAN",
+                "stage": "FNO_BAN",
+                "stage_label": "F&O Ban",
+                "detail": f"Securities in ban for trade date {fo_ban_date}" if fo_ban_date else "Securities in F&O ban list",
+            }
+            for sym in parsed["symbols"]
+        ]
+        sources["fo_ban"] = "nse_fo_secban_live"
+    except Exception as exc:
+        sources["fo_ban"] = "unavailable"
+        reasons.append(f"F&O ban list unavailable ({type(exc).__name__})")
+
+    asm: List[Dict[str, Any]] = []
+    try:
+        asm = _parse_stage_list_csv(_http_get_text(NSE_ASM_URL), "ASM")
+        sources["asm"] = "nse_reportASM_live"
+    except Exception as exc:
+        sources["asm"] = "unavailable"
+        reasons.append(f"ASM list unavailable ({type(exc).__name__})")
+
+    gsm: List[Dict[str, Any]] = []
+    try:
+        gsm = _parse_stage_list_csv(_http_get_text(NSE_GSM_URL), "GSM")
+        sources["gsm"] = "nse_reportGSM_live"
+    except Exception as exc:
+        sources["gsm"] = "unavailable"
+        reasons.append(f"GSM list unavailable ({type(exc).__name__})")
+
+    feed_available = bool(asm or gsm or fo_ban) and any(v != "unavailable" for v in sources.values())
+    payload = NseSurveillanceResponseSchema(
+        as_of=datetime.now(IST_OFFSET).isoformat(),
+        feed_available=feed_available,
+        reason="; ".join(reasons) if reasons else None,
+        sources=sources,
+        fo_ban_date=fo_ban_date,
+        asm=[SurveillanceItemSchema(**x) for x in asm],
+        gsm=[SurveillanceItemSchema(**x) for x in gsm],
+        fo_ban=[SurveillanceItemSchema(**x) for x in fo_ban],
+        counts=SurveillanceCountsSchema(
+            asm=len(asm), gsm=len(gsm), fo_ban=len(fo_ban), total=len(asm) + len(gsm) + len(fo_ban)
+        ),
+    )
+    if feed_available:
+        _cache_set("surveillance", payload)
+    return payload
+
+
+@router.get("/surveillance", response_model=NseSurveillanceResponseSchema)
+async def get_nse_surveillance() -> NseSurveillanceResponseSchema:
+    """Returns live NSE F&O ban, ASM and GSM surveillance lists with explicit feed status."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_get_surveillance_sync), timeout=30.0)
+    except Exception as exc:
+        return NseSurveillanceResponseSchema(
+            as_of=datetime.now(IST_OFFSET).isoformat(),
+            feed_available=False,
+            reason=f"NSE surveillance feeds unavailable ({type(exc).__name__})",
+            sources={"fo_ban": "unavailable", "asm": "unavailable", "gsm": "unavailable"},
+            fo_ban_date=None,
+            asm=[],
+            gsm=[],
+            fo_ban=[],
+            counts=SurveillanceCountsSchema(asm=0, gsm=0, fo_ban=0, total=0),
+        )
 
 

@@ -361,6 +361,17 @@ class DeepForecastPointSchema(BaseModel):
     bearishPrice: float
     goalPathPrice: float
 
+class AlphaFactorSchema(BaseModel):
+    id: str
+    name: str
+    category: str
+    zScore: Optional[float] = None
+    weight: float = 0.0
+    stance: str = "NEUTRAL"
+    desc: str
+    available: bool = True
+
+
 class DeepForecastResponseSchema(BaseModel):
     symbol: str
     currentPrice: float
@@ -372,6 +383,7 @@ class DeepForecastResponseSchema(BaseModel):
     trajectory: List[DeepForecastPointSchema]
     featureImportance: List[FeatureAttentionItemSchema]
     recentTemporalAttention: List[float]
+    alphaFactors: Optional[List[AlphaFactorSchema]] = None
     scenarioBreakdown: Optional[Dict[str, Any]] = None
     multiHorizonForecast: Optional[Dict[str, Any]] = None
     horizon_30d: Optional[Dict[str, Any]] = None
@@ -820,6 +832,89 @@ class CustomerLivePortfolioResponseSchema(BaseModel):
     live_quotes: Dict[str, LiveYfinanceQuoteSchema]
     synced_at: str
     source: str = "yfinance"
+
+
+# ==================== NSE OVERVIEW & SURVEILLANCE SCHEMAS ====================
+
+class NseOverviewFundamentalsSchema(BaseModel):
+    company_name: Optional[str] = None
+    sector: Optional[str] = None
+    market_cap: Optional[float] = None
+    pe_ratio: Optional[float] = None
+    pb_ratio: Optional[float] = None
+    industry_pe: Optional[float] = None
+    debt_to_equity: Optional[float] = None
+    roe: Optional[float] = None
+    eps_ttm: Optional[float] = None
+    dividend_yield: Optional[float] = None
+    available: bool = False
+    source: Optional[str] = None
+
+
+class NseFiiDiiSchema(BaseModel):
+    date: Optional[str] = None
+    fii_net: Optional[float] = None
+    dii_net: Optional[float] = None
+    available: bool = False
+    source: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class NseOverviewSchema(BaseModel):
+    symbol: str
+    exchange: str = "NSE"
+    company_name: Optional[str] = None
+    last_price: Optional[float] = None
+    prev_close: Optional[float] = None
+    open: Optional[float] = None
+    high: Optional[float] = None
+    low: Optional[float] = None
+    volume: Optional[int] = None
+    change: Optional[float] = None
+    change_pct: Optional[float] = None
+    fifty_two_week_high: Optional[float] = None
+    fifty_two_week_low: Optional[float] = None
+    lower_circuit: Optional[float] = None
+    upper_circuit: Optional[float] = None
+    circuit_band_pct: Optional[float] = None
+    pcr_ratio: Optional[float] = None
+    max_pain_strike: Optional[float] = None
+    latest_rsi: Optional[float] = None
+    rsi_status: Optional[str] = None
+    fundamentals: NseOverviewFundamentalsSchema
+    fii_dii: NseFiiDiiSchema
+    is_simulated: bool = False
+    data_source: str = "live"
+    reason: Optional[str] = None
+    as_of: str
+
+
+class SurveillanceItemSchema(BaseModel):
+    symbol: str
+    name: Optional[str] = None
+    framework: str
+    stage: str
+    stage_label: str
+    detail: Optional[str] = None
+
+
+class SurveillanceCountsSchema(BaseModel):
+    asm: int = 0
+    gsm: int = 0
+    fo_ban: int = 0
+    total: int = 0
+
+
+class NseSurveillanceResponseSchema(BaseModel):
+    as_of: str
+    feed_available: bool
+    reason: Optional[str] = None
+    sources: Dict[str, str] = Field(default_factory=dict)
+    fo_ban_date: Optional[str] = None
+    asm: List[SurveillanceItemSchema] = Field(default_factory=list)
+    gsm: List[SurveillanceItemSchema] = Field(default_factory=list)
+    fo_ban: List[SurveillanceItemSchema] = Field(default_factory=list)
+    counts: SurveillanceCountsSchema = Field(default_factory=SurveillanceCountsSchema)
 
 
 
