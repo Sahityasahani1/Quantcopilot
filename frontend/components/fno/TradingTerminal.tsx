@@ -105,6 +105,7 @@ export const TradingTerminal: React.FC = () => {
   // Live Hover Candle for OHLCV crosshair inspector
   const [hoverCandle, setHoverCandle] = useState<{ open: number; high: number; low: number; close: number; volume?: number; time?: string | number } | null>(null);
   const [rawCandles, setRawCandles] = useState<CandlePoint[]>([]);
+  const [historySymbol, setHistorySymbol] = useState<string>("");
   const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyReloadKey, setHistoryReloadKey] = useState<number>(0);
@@ -129,7 +130,6 @@ export const TradingTerminal: React.FC = () => {
   const splitLatestCandleRef = useRef<CandlePoint | null>(null);
   const latestCandleRef = useRef<CandlePoint | null>(null);
   const latestHaRef = useRef<CandlePoint | null>(null);
-  const livePriceRef = useRef<number>(24144.10);
 
   // Indicator series refs
   const ema9SeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -141,10 +141,22 @@ export const TradingTerminal: React.FC = () => {
   const vwapSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const stSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
 
-  // Current ticker spot price
+  // Current spot price derived only from live ticker or the loaded candle history (never a static default)
   const cleanSym = selectedFnoSymbol.replace("-EQ", "");
   const currentTicker = indianTickers[cleanSym] || indianTickers[selectedFnoSymbol];
-  const currentSpotPrice = currentTicker ? currentTicker.price : 24144.10;
+  const tickerSpot =
+    currentTicker && Number.isFinite(currentTicker.price) && currentTicker.price > 0
+      ? Number(currentTicker.price)
+      : null;
+  const lastLoadedCandle =
+    historySymbol === selectedFnoSymbol && rawCandles.length > 0 ? rawCandles[rawCandles.length - 1] : null;
+  const candleSpot =
+    lastLoadedCandle && Number.isFinite(lastLoadedCandle.close) && lastLoadedCandle.close > 0
+      ? Number(lastLoadedCandle.close)
+      : null;
+  const derivedSpot = tickerSpot ?? candleSpot;
+  const currentSpotPrice = derivedSpot ?? 0;
+  const hasLiveSpot = derivedSpot !== null && derivedSpot > 0;
 
   useEffect(() => {
     fetchFnoDepth(selectedFnoSymbol);
@@ -160,6 +172,7 @@ export const TradingTerminal: React.FC = () => {
 
     setIsLoadingHistory(true);
     setHistoryError(null);
+    setHistorySymbol("");
 
     fetch(
       `${getApiBaseUrl()}/api/v1/fno/history/${encodeURIComponent(selectedFnoSymbol)}?timeframe=${timeframe}&limit=${queryLimit}`
@@ -181,10 +194,10 @@ export const TradingTerminal: React.FC = () => {
         }
         const { points, timeMap } = computeAllIndicators(data);
         setRawCandles(data);
+        setHistorySymbol(selectedFnoSymbol);
         setSyncedIndicatorPoints(points);
         timeMapRef.current = timeMap;
         latestCandleRef.current = { ...data[data.length - 1] };
-        livePriceRef.current = data[data.length - 1].close;
       })
       .catch((err: any) => {
         if (!isDisposed) {
@@ -453,7 +466,6 @@ export const TradingTerminal: React.FC = () => {
         if (isMatch && livePrice != null && seriesRef.current && latestCandleRef.current) {
           const intervalSec =
             timeframe === "1m" ? 60 : timeframe === "5m" ? 300 : timeframe === "15m" ? 900 : timeframe === "1h" ? 3600 : 86400;
-          livePriceRef.current = livePrice;
           const prevRaw = latestCandleRef.current;
           const nextRaw = aggregateLiveTick(prevRaw, livePrice, intervalSec, timeframe === "1D");
           latestCandleRef.current = nextRaw;
@@ -648,6 +660,10 @@ export const TradingTerminal: React.FC = () => {
   };
 
   const handleApplyPattern = (patternType: ChartPatternData["type"]) => {
+    if (!hasLiveSpot || !(currentSpotPrice > 0)) {
+      setPatternNotification("Live spot price unavailable; pattern levels cannot be anchored until a live quote or candle history loads.");
+      return;
+    }
     const px = Math.round((chartDims.width || 800) * 0.45);
     const py = Math.round((chartDims.height || 400) * 0.45);
     let points: { x: number; y: number }[] = [];

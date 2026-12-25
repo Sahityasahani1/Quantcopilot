@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Search, ShieldCheck } from "lucide-react";
+import React, { useState, useMemo } from "react";
+import { Search, ShieldCheck, AlertTriangle } from "lucide-react";
 import { MarketDepth, GNNContagionSignal } from "../../types";
 import { usePortfolioStore } from "../../store/usePortfolioStore";
 
@@ -11,6 +11,20 @@ interface MarketDepthWatchlistProps {
   marketDepth: MarketDepth | null;
   gnnSignal: GNNContagionSignal | null;
 }
+
+const WATCHLIST_UNIVERSE: { symbol: string; isIndex: boolean }[] = [
+  { symbol: "NIFTY 50", isIndex: true },
+  { symbol: "BANKNIFTY", isIndex: true },
+  { symbol: "SENSEX", isIndex: true },
+  { symbol: "RELIANCE", isIndex: false },
+  { symbol: "TCS", isIndex: false },
+  { symbol: "HDFCBANK", isIndex: false },
+  { symbol: "INFY", isIndex: false },
+  { symbol: "TATAMOTORS", isIndex: false },
+  { symbol: "SBIN", isIndex: false },
+  { symbol: "TATASTEEL", isIndex: false },
+  { symbol: "BEL", isIndex: false }
+];
 
 export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
   selectedSymbol,
@@ -22,31 +36,45 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
   const [activeSideTab, setActiveSideTab] = useState<"WATCHLIST" | "DEPTH" | "RISK">("WATCHLIST");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const watchlistUniverse = [
-    { symbol: "NIFTY 50", defaultPrice: 22759.35, defaultChange: 0.22, isIndex: true },
-    { symbol: "BANKNIFTY", defaultPrice: 54758.55, defaultChange: 0.35, isIndex: true },
-    { symbol: "SENSEX", defaultPrice: 72804.50, defaultChange: 0.18, isIndex: true },
-    { symbol: "RELIANCE", defaultPrice: 1192.80, defaultChange: 0.85, isIndex: false },
-    { symbol: "TCS", defaultPrice: 2095.80, defaultChange: -0.25, isIndex: false },
-    { symbol: "HDFCBANK", defaultPrice: 713.80, defaultChange: 0.65, isIndex: false },
-    { symbol: "INFY", defaultPrice: 1845.60, defaultChange: 0.92, isIndex: false },
-    { symbol: "TATAMOTORS", defaultPrice: 980.50, defaultChange: -0.80, isIndex: false },
-    { symbol: "SBIN", defaultPrice: 815.20, defaultChange: 0.45, isIndex: false },
-    { symbol: "TATASTEEL", defaultPrice: 172.50, defaultChange: -0.65, isIndex: false },
-    { symbol: "BEL", defaultPrice: 385.00, defaultChange: 0.11, isIndex: false }
-  ].map((item) => {
-    const live = indianTickers[item.symbol] || indianTickers[item.symbol.replace("-EQ", "")];
-    return {
-      symbol: item.symbol,
-      price: live ? live.price : item.defaultPrice,
-      change: live ? live.change_24h : item.defaultChange,
-      isIndex: item.isIndex
-    };
-  });
+  const watchlistUniverse = useMemo(
+    () =>
+      WATCHLIST_UNIVERSE.map((item) => {
+        const compact = item.symbol.replace(/\s+/g, "");
+        const live = indianTickers[item.symbol] || indianTickers[compact] || (item.symbol === "NIFTY 50" ? indianTickers.NIFTY50 : undefined);
+        const price = live && Number.isFinite(live.price) && live.price > 0 ? Number(live.price) : null;
+        let change: number | null = null;
+        if (live && Number.isFinite(live.change_24h)) {
+          change = Number(live.change_24h);
+        } else if (live && price !== null && Number.isFinite(live.prev_close) && Number(live.prev_close) > 0) {
+          change = Number((((price - Number(live.prev_close)) / Number(live.prev_close)) * 100).toFixed(2));
+        }
+        return {
+          symbol: item.symbol,
+          price,
+          change,
+          isIndex: item.isIndex
+        };
+      }),
+    [indianTickers]
+  );
 
   const filteredWatchlist = watchlistUniverse.filter((item) =>
     item.symbol.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const hasLiveDepth = Boolean(
+    marketDepth &&
+      !marketDepth.is_simulated &&
+      Array.isArray(marketDepth.bids) &&
+      marketDepth.bids.length > 0 &&
+      Array.isArray(marketDepth.asks) &&
+      marketDepth.asks.length > 0
+  );
+
+  const systemic = Number.isFinite(gnnSignal?.systemic_contagion) ? Number(gnnSignal?.systemic_contagion) : null;
+  const gammaProb = Number.isFinite(gnnSignal?.gamma_squeeze_prob) ? Number(gnnSignal?.gamma_squeeze_prob) : null;
+  const ivDrift = Number.isFinite(gnnSignal?.predicted_iv_drift) ? Number(gnnSignal?.predicted_iv_drift) : null;
+  const highRiskNodes = Array.isArray(gnnSignal?.high_risk_nodes) ? gnnSignal!.high_risk_nodes : [];
 
   return (
     <aside className="w-72 bg-[#0C100F] flex flex-col text-xs font-mono select-none shrink-0 border-l border-white/[0.065]">
@@ -81,7 +109,9 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
 
           <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
             {filteredWatchlist.map((item) => {
-              const isPos = item.change >= 0;
+              const hasPrice = item.price !== null;
+              const hasChange = item.change !== null;
+              const isPos = (item.change ?? 0) >= 0;
               const isSelected = selectedSymbol === item.symbol;
               return (
                 <div
@@ -96,9 +126,11 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
                     <div className="text-[10px] text-[#68716C]">{item.isIndex ? "NSE Index" : "NSE Equity"}</div>
                   </div>
                   <div className="text-right">
-                    <div className="font-semibold text-[#F2F0E8] tabular-nums">₹{item.price.toFixed(2)}</div>
-                    <div className={`text-[10px] font-medium tabular-nums ${isPos ? "text-[#42A77A]" : "text-[#C45D62]"}`}>
-                      {isPos ? "+" : ""}{item.change.toFixed(2)}%
+                    <div className="font-semibold text-[#F2F0E8] tabular-nums">
+                      {hasPrice ? `₹${Number(item.price).toFixed(2)}` : "--"}
+                    </div>
+                    <div className={`text-[10px] font-medium tabular-nums ${hasChange ? (isPos ? "text-[#42A77A]" : "text-[#C45D62]") : "text-[#68716C]"}`}>
+                      {hasChange ? `${isPos ? "+" : ""}${Number(item.change).toFixed(2)}%` : "--"}
                     </div>
                   </div>
                 </div>
@@ -113,39 +145,42 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
           <div className="text-[10px] text-[#A7ADA8] font-semibold uppercase">
             5-LEVEL ORDER DEPTH ({selectedSymbol})
           </div>
-          <div className="grid grid-cols-2 gap-2 text-[10px]">
-            <div>
-              <div className="text-[#42A77A] font-semibold border-b border-white/[0.065] pb-1 mb-1">BID (BUY)</div>
-              {(marketDepth?.bids || [
-                { price: 24144.0, orders: 12, qty: 1850 },
-                { price: 24143.5, orders: 8, qty: 1200 },
-                { price: 24143.0, orders: 15, qty: 3400 },
-                { price: 24142.5, orders: 4, qty: 900 },
-                { price: 24142.0, orders: 22, qty: 5600 },
-              ]).map((b, i) => (
-                <div key={i} className="flex justify-between py-0.5 text-[#A7ADA8] tabular-nums">
-                  <span>{b.price.toFixed(1)}</span>
-                  <span className="text-[#42A77A] font-medium">{b.qty}</span>
-                </div>
-              ))}
-            </div>
+          {hasLiveDepth && marketDepth ? (
+            <div className="grid grid-cols-2 gap-2 text-[10px]">
+              <div>
+                <div className="text-[#42A77A] font-semibold border-b border-white/[0.065] pb-1 mb-1">BID (BUY)</div>
+                {marketDepth.bids.slice(0, 5).map((b, i) => (
+                  <div key={i} className="flex justify-between py-0.5 text-[#A7ADA8] tabular-nums">
+                    <span>{Number(b.price).toFixed(2)}</span>
+                    <span className="text-[#42A77A] font-medium">{b.qty}</span>
+                  </div>
+                ))}
+              </div>
 
-            <div>
-              <div className="text-[#C45D62] font-semibold border-b border-white/[0.065] pb-1 mb-1">ASK (SELL)</div>
-              {(marketDepth?.asks || [
-                { price: 24144.5, orders: 18, qty: 2100 },
-                { price: 24145.0, orders: 11, qty: 1650 },
-                { price: 24145.5, orders: 9, qty: 1400 },
-                { price: 24146.0, orders: 25, qty: 4200 },
-                { price: 24146.5, orders: 30, qty: 6100 },
-              ]).map((a, i) => (
-                <div key={i} className="flex justify-between py-0.5 text-[#A7ADA8] tabular-nums">
-                  <span>{a.price.toFixed(1)}</span>
-                  <span className="text-[#C45D62] font-medium">{a.qty}</span>
-                </div>
-              ))}
+              <div>
+                <div className="text-[#C45D62] font-semibold border-b border-white/[0.065] pb-1 mb-1">ASK (SELL)</div>
+                {marketDepth.asks.slice(0, 5).map((a, i) => (
+                  <div key={i} className="flex justify-between py-0.5 text-[#A7ADA8] tabular-nums">
+                    <span>{Number(a.price).toFixed(2)}</span>
+                    <span className="text-[#C45D62] font-medium">{a.qty}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="bg-[#111614] border border-[#C8A96B]/30 rounded-sm p-3 space-y-1.5 text-[10px] text-[#A7ADA8] leading-relaxed">
+              <div className="flex items-center gap-1.5 text-[#C8A96B] font-semibold uppercase tracking-wider">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {marketDepth?.is_simulated ? "SIMULATED / DELAYED REFERENCE" : "LIVE DEPTH UNAVAILABLE"}
+              </div>
+              <div>
+                {marketDepth?.is_simulated
+                  ? "Only simulated reference depth is present for this symbol, so order-book rows are hidden."
+                  : `No live broker Level-2 order book is connected for ${selectedSymbol}.`}
+              </div>
+              <div className="text-[#68716C]">Synthetic bid/ask rows are never shown.</div>
+            </div>
+          )}
         </div>
       )}
 
@@ -154,36 +189,46 @@ export const MarketDepthWatchlist: React.FC<MarketDepthWatchlistProps> = ({
           <div className="text-[10px] text-[#159570] font-semibold uppercase flex items-center gap-1">
             <ShieldCheck className="h-3.5 w-3.5" /> SPILLOVER RISK
           </div>
-          <div className="bg-[#111614] p-2.5 rounded-sm border border-white/[0.065] space-y-2 text-[11px]">
-            <div className="flex justify-between">
-              <span className="text-[#68716C]">Market spillover:</span>
-              <span className="text-[#B89655] font-semibold">
-                {gnnSignal?.systemic_contagion || 0.38} ({gnnSignal?.contagion_status || "MODERATE"})
-              </span>
+          {!gnnSignal ? (
+            <div className="bg-[#111614] p-2.5 rounded-sm border border-white/[0.065] text-[10px] text-[#68716C] leading-relaxed">
+              Live GNN contagion signal is unavailable. No reference risk values are displayed.
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#68716C]">Sharp move risk:</span>
-              <span className="text-[#42A77A] font-semibold">
-                {((gnnSignal?.gamma_squeeze_prob || 0.14) * 100).toFixed(0)}%
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#68716C]">Volatility change:</span>
-              <span className="text-[#F2F0E8] font-semibold">
-                +{gnnSignal?.predicted_iv_drift || 0.45} vol pts
-              </span>
-            </div>
-            <div className="pt-2 border-t border-white/[0.065]">
-              <div className="text-[10px] text-[#68716C] mb-1">Most at-risk stocks:</div>
-              <div className="flex flex-wrap gap-1">
-                {(gnnSignal?.high_risk_nodes || ["TATAMOTORS", "TATASTEEL"]).map((sym) => (
-                  <span key={sym} className="px-1.5 py-0.5 bg-[#C45D62]/10 border border-[#C45D62]/25 text-[#C45D62] rounded-sm text-[10px] font-semibold">
-                    {sym}
-                  </span>
-                ))}
+          ) : (
+            <div className="bg-[#111614] p-2.5 rounded-sm border border-white/[0.065] space-y-2 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-[#68716C]">Market spillover:</span>
+                <span className="text-[#B89655] font-semibold">
+                  {systemic !== null ? systemic.toFixed(2) : "--"} ({gnnSignal.contagion_status || "--"})
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#68716C]">Sharp move risk:</span>
+                <span className="text-[#42A77A] font-semibold">
+                  {gammaProb !== null ? `${(gammaProb * 100).toFixed(0)}%` : "--"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#68716C]">Volatility change:</span>
+                <span className="text-[#F2F0E8] font-semibold">
+                  {ivDrift !== null ? `${ivDrift >= 0 ? "+" : ""}${ivDrift.toFixed(2)} vol pts` : "--"}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-white/[0.065]">
+                <div className="text-[10px] text-[#68716C] mb-1">Most at-risk stocks:</div>
+                {highRiskNodes.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {highRiskNodes.map((sym) => (
+                      <span key={sym} className="px-1.5 py-0.5 bg-[#C45D62]/10 border border-[#C45D62]/25 text-[#C45D62] rounded-sm text-[10px] font-semibold">
+                        {sym}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-[#68716C]">No high-risk stocks reported for this session.</div>
+                )}
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </aside>

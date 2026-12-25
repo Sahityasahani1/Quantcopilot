@@ -23,17 +23,14 @@ import { LiveTickPrice } from "./common/LiveTickPrice";
 interface BenchmarkDef {
   key: string;
   symbol: string;
-  defaultPrice: number;
-  defaultPts: number;
-  defaultPct: number;
 }
 
 const BENCHMARKS: BenchmarkDef[] = [
-  { key: "NIFTY 50", symbol: "NIFTY 50", defaultPrice: 24144.10, defaultPts: -74.95, defaultPct: -0.31 },
-  { key: "BANKNIFTY", symbol: "BANKNIFTY", defaultPrice: 50820.25, defaultPts: 443.35, defaultPct: 0.88 },
-  { key: "FINNIFTY", symbol: "FINNIFTY", defaultPrice: 23450.10, defaultPts: 85.20, defaultPct: 0.36 },
-  { key: "SENSEX", symbol: "SENSEX", defaultPrice: 77204.66, defaultPts: -164.45, defaultPct: -0.21 },
-  { key: "INDIA VIX", symbol: "INDIA VIX", defaultPrice: 12.85, defaultPts: -0.42, defaultPct: -3.16 }
+  { key: "NIFTY 50", symbol: "NIFTY 50" },
+  { key: "BANKNIFTY", symbol: "BANKNIFTY" },
+  { key: "FINNIFTY", symbol: "FINNIFTY" },
+  { key: "SENSEX", symbol: "SENSEX" },
+  { key: "INDIA VIX", symbol: "INDIA VIX" }
 ];
 
 interface HeaderProps {
@@ -119,19 +116,32 @@ export const Header: React.FC<HeaderProps> = ({
   const isPreOpen = marketStatus?.status === "PRE_OPEN";
   const isHoliday = marketStatus?.status === "HOLIDAY";
 
-  // Real-time Marquee data enriched from store
+  // Real-time Marquee data enriched from live store only (no static fallback numbers)
   const marqueeItems = useMemo(() => {
     return BENCHMARKS.map((item) => {
-      const live = indianTickers[item.key] || indianTickers[item.symbol];
-      const price = live?.price ?? item.defaultPrice;
-      const pts = live?.change_pts ?? item.defaultPts;
-      const pct = live?.change_24h ?? item.defaultPct;
+      const compact = item.symbol.replace(/\s+/g, "");
+      const live = indianTickers[item.key] || indianTickers[item.symbol] || indianTickers[compact];
+      const price = live && Number.isFinite(live.price) && live.price > 0 ? live.price : null;
+      let pts: number | null = null;
+      if (price !== null) {
+        if (Number.isFinite(live?.change_pts)) {
+          pts = Number(live?.change_pts);
+        } else if (Number.isFinite(live?.prev_close) && Number(live?.prev_close) > 0) {
+          pts = Number((price - Number(live?.prev_close)).toFixed(2));
+        }
+      }
+      let pct: number | null = null;
+      if (Number.isFinite(live?.change_24h)) {
+        pct = Number(live?.change_24h);
+      } else if (pts !== null && Number.isFinite(live?.prev_close) && Number(live?.prev_close) > 0) {
+        pct = Number(((pts / Number(live?.prev_close)) * 100).toFixed(2));
+      }
       return {
         symbol: item.symbol,
         price,
         pts,
         pct,
-        isPositive: pts >= 0
+        isPositive: (pts ?? 0) >= 0
       };
     });
   }, [indianTickers]);
@@ -224,19 +234,27 @@ export const Header: React.FC<HeaderProps> = ({
               <div key={idx.symbol} className="flex items-center space-x-1.5 shrink-0 whitespace-nowrap">
                 <span className="font-medium text-[#68716C] text-[10px]">{idx.symbol}</span>
                 <span className="font-semibold text-[#F2F0E8] tabular-nums">
-                  <LiveTickPrice
-                    value={idx.price}
-                    formatter={(v) => `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  />
+                  {idx.price !== null ? (
+                    <LiveTickPrice
+                      value={idx.price}
+                      formatter={(v) => `₹${Number(v).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    />
+                  ) : (
+                    "--"
+                  )}
                 </span>
-                <span className={`flex items-center text-[10px] font-semibold tabular-nums px-1 py-0.2 rounded-[2px] ${
-                  idx.isPositive 
-                    ? "text-[#42A77A] bg-[#42A77A]/12" 
-                    : "text-[#C45D62] bg-[#C45D62]/12"
-                }`}>
-                  {idx.isPositive ? <ArrowUpRight className="h-2.5 w-2.5 inline" /> : <ArrowDownRight className="h-2.5 w-2.5 inline" />}
-                  {idx.isPositive ? "+" : ""}{idx.pts.toFixed(1)} ({idx.isPositive ? "+" : ""}{idx.pct.toFixed(2)}%)
-                </span>
+                {idx.pts !== null && idx.pct !== null ? (
+                  <span className={`flex items-center text-[10px] font-semibold tabular-nums px-1 py-0.2 rounded-[2px] ${
+                    idx.isPositive
+                      ? "text-[#42A77A] bg-[#42A77A]/12"
+                      : "text-[#C45D62] bg-[#C45D62]/12"
+                  }`}>
+                    {idx.isPositive ? <ArrowUpRight className="h-2.5 w-2.5 inline" /> : <ArrowDownRight className="h-2.5 w-2.5 inline" />}
+                    {idx.isPositive ? "+" : ""}{idx.pts.toFixed(1)} ({idx.isPositive ? "+" : ""}{idx.pct.toFixed(2)}%)
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-semibold text-[#68716C] tabular-nums">--</span>
+                )}
               </div>
             );
           })}

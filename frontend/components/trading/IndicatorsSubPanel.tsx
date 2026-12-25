@@ -40,7 +40,7 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
 
   // --- RSI Calculation & SVG Path ---
   const rsiPath = React.useMemo(() => {
-    if (count < 2) return "M 0,35 L 1000,35";
+    if (count < 2) return "";
     return data
       .map((d, i) => {
         const x = getX(i);
@@ -60,9 +60,9 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
   // --- MACD Calculation & SVG Paths ---
   const { macdPath, signalPath, maxAbs } = React.useMemo(() => {
     if (count < 2) {
-      return { macdPath: "M 0,35 L 1000,35", signalPath: "M 0,35 L 1000,35", maxAbs: 10 };
+      return { macdPath: "", signalPath: "", maxAbs: 1 };
     }
-    let maxVal = 0.5;
+    let maxVal = 1e-6;
     data.forEach((d) => {
       maxVal = Math.max(maxVal, Math.abs(d.macd), Math.abs(d.macdSignal), Math.abs(d.macdHist));
     });
@@ -216,8 +216,8 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
               {/* RSI fill zone between 30 and 70 */}
               <rect x="0" y="21" width={svgWidth} height="28" fill="url(#rsiZone)" />
 
-              {/* Real Computed RSI Curve */}
-              <path d={rsiPath} fill="none" stroke="#42A77A" strokeWidth="2" />
+              {/* Real Computed RSI Curve (only rendered from actual history) */}
+              {rsiPath && <path d={rsiPath} fill="none" stroke="#42A77A" strokeWidth="2" />}
 
               {/* Hover Crosshair & Dot */}
               {hoveredX !== null && hoveredRsiY !== null && (
@@ -242,6 +242,11 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
                 </>
               )}
             </svg>
+            {count === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center text-[11px] text-[#68716C] pointer-events-none">
+                No indicator history loaded
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -313,8 +318,8 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
                 strokeWidth="1"
               />
 
-              {/* Dynamic Histogram bars calculated from real data */}
-              {count > 0 ? (
+              {/* Histogram bars calculated only from real indicator history */}
+              {count > 0 &&
                 data.map((d, i) => {
                   const x = getX(i);
                   const barW = Math.max(2, (svgWidth / count) * 0.75);
@@ -348,39 +353,21 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
                       />
                     );
                   }
-                })
-              ) : (
-                /* Static fallback if no data provided yet */
-                [
-                  { x: 20, h: -8 }, { x: 50, h: -14 }, { x: 80, h: -6 }, { x: 110, h: 4 },
-                  { x: 140, h: 10 }, { x: 170, h: 18 }, { x: 200, h: 24 }, { x: 230, h: 20 },
-                  { x: 260, h: 15 }, { x: 290, h: 8 }, { x: 320, h: -4 }, { x: 350, h: 6 },
-                  { x: 380, h: 14 }, { x: 410, h: 22 }, { x: 440, h: 28 }, { x: 470, h: 24 }
-                ].map((bar, i) => (
-                  <rect
-                    key={i}
-                    x={bar.x * 2}
-                    y={bar.h >= 0 ? 35 - bar.h : 35}
-                    width="14"
-                    height={Math.abs(bar.h)}
-                    fill={bar.h >= 0 ? "#42A77A" : "#C45D62"}
-                    opacity="0.85"
-                    rx="1"
-                  />
-                ))
+                })}
+
+              {/* MACD Line (Solid Emerald Green) - only when actual history exists */}
+              {macdPath && <path d={macdPath} fill="none" stroke="#159570" strokeWidth="2" />}
+
+              {/* Signal Line (Champagne Dashed) - only when actual history exists */}
+              {signalPath && (
+                <path
+                  d={signalPath}
+                  fill="none"
+                  stroke="#C8A96B"
+                  strokeWidth="1.5"
+                  strokeDasharray="4,3"
+                />
               )}
-
-              {/* MACD Line (Solid Emerald Green) */}
-              <path d={macdPath} fill="none" stroke="#159570" strokeWidth="2" />
-
-              {/* Signal Line (Champagne Dashed) */}
-              <path
-                d={signalPath}
-                fill="none"
-                stroke="#C8A96B"
-                strokeWidth="1.5"
-                strokeDasharray="4,3"
-              />
 
               {/* Hover Crosshair, Bar Highlight, and Dots */}
               {hoveredX !== null && hoveredMacdY !== null && hoveredSignalY !== null && (
@@ -413,6 +400,11 @@ export const IndicatorsSubPanel: React.FC<IndicatorsSubPanelProps> = ({
                 </>
               )}
             </svg>
+            {count === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center text-[11px] text-[#68716C] pointer-events-none">
+                No indicator history loaded
+              </div>
+            )}
           </div>
         </div>
       )}
