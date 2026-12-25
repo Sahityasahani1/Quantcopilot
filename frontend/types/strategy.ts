@@ -105,6 +105,17 @@ export interface FeatureAttentionItem {
   importancePct: number;
 }
 
+export interface AlphaFactorItem {
+  id: string;
+  name: string;
+  category: string;
+  zScore: number;
+  weight: number;
+  stance: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
+  desc: string;
+  available: boolean;
+}
+
 export interface DeepForecastPoint {
   step: number;
   timestamp: string;
@@ -166,5 +177,6 @@ export interface DeepForecastData {
   forecastNarrative?: string;
   invalidationLevel?: number;
   traderTakeaway?: string;
+  alphaFactors?: AlphaFactorItem[];
   timestamp: string;
 }

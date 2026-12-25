@@ -7,25 +7,16 @@ import { getApiBaseUrl } from "../../lib/api";
 import {
   Compass,
   Layers,
-  Sparkles,
-  BarChart3,
-  TrendingUp,
-  TrendingDown,
-  Activity,
   Send,
-  Zap,
-  ShieldCheck,
-  ShieldAlert,
   Sliders,
   CheckCircle2,
   BrainCircuit,
-  Eye,
   Crosshair,
   Lightbulb,
   ArrowUpRight,
   ArrowDownRight,
   RefreshCw,
-  Target
+  AlertTriangle
 } from "lucide-react";
 
 const SUPPORTED_TICKERS = [
@@ -44,83 +35,95 @@ const SUPPORTED_TICKERS = [
   { symbol: "BANKNIFTY", name: "Bank Nifty Index", sector: "Banking Sector Index" }
 ];
 
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const fmtInr = (v: number): string =>
+  `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export const AlphaForecasterView: React.FC = () => {
   const { addPosition, setActiveTab, setSelectedFnoSymbol } = usePortfolioStore();
   const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
   const [forecastData, setForecastData] = useState<DeepForecastData | null>(null);
   const [drlSignal, setDrlSignal] = useState<DRLAgentSignal | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [hoveredStepIndex, setHoveredStepIndex] = useState<number | null>(null);
   const [kellyFraction, setKellyFraction] = useState<number>(0.5); // Half-Kelly default
   const [deploymentStatus, setDeploymentStatus] = useState<string | null>(null);
 
   const fetchAlphaData = async (symbol: string) => {
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       const [fcRes, sigRes] = await Promise.all([
-        fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}`),
-        fetch(`${getApiBaseUrl()}/api/v1/strategy/drl-agent/${encodeURIComponent(symbol)}`)
+        fetch(`${getApiBaseUrl()}/api/v1/strategy/deep-forecast/${encodeURIComponent(symbol)}`, { cache: "no-store" }),
+        fetch(`${getApiBaseUrl()}/api/v1/strategy/drl-agent/${encodeURIComponent(symbol)}`, { cache: "no-store" })
       ]);
 
       if (fcRes.ok) {
         const fcJson = await fcRes.json();
         setForecastData(fcJson);
+      } else {
+        let detail = `HTTP ${fcRes.status}`;
+        try {
+          const body = await fcRes.json();
+          if (typeof body?.detail === "string") detail = `${detail}: ${body.detail}`;
+        } catch {
+          /* ignore parse error */
+        }
+        setForecastData(null);
+        setErrorMessage(`Forecast unavailable for ${symbol} (${detail}).`);
       }
+
       if (sigRes.ok) {
         const sigJson = await sigRes.json();
         setDrlSignal(sigJson);
+      } else {
+        setDrlSignal(null);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error fetching 18-Alpha Forecaster data:", err);
+      setForecastData(null);
+      setDrlSignal(null);
+      setErrorMessage(err?.message || `Forecast unavailable for ${symbol}.`);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
+    setForecastData(null);
+    setDrlSignal(null);
+    setDeploymentStatus(null);
     fetchAlphaData(selectedSymbol);
   }, [selectedSymbol]);
 
-  // 18-Alpha Factor Matrix Calculation based on current ticker & model inputs
-  const eighteenAlphas = useMemo(() => {
-    const isBull = forecastData?.dominantTrend === "BULLISH";
-    const conf = (forecastData?.trendConfidence || 75) / 100;
-    const drift = forecastData?.expectedDriftPct || 2.4;
-
-    return [
-      { id: "alpha_01", name: "Short-term reversal (1 day)", category: "Trend", zScore: isBull ? 1.42 : -0.85, weight: 0.082, stance: isBull ? "BULLISH" : "BEARISH", desc: "How quickly recent moves tend to snap back" },
-      { id: "alpha_02", name: "20-day price momentum", category: "Trend", zScore: Number((drift * 0.6).toFixed(2)), weight: 0.095, stance: drift >= 0 ? "BULLISH" : "BEARISH", desc: "Direction and strength of the recent trend" },
-      { id: "alpha_03", name: "Buy vs sell order balance", category: "Liquidity", zScore: 1.18, weight: 0.078, stance: "BULLISH", desc: "Extra buying or selling interest across the top 5 price levels" },
-      { id: "alpha_04", name: "Option price skew", category: "Options", zScore: -0.65, weight: 0.062, stance: "NEUTRAL", desc: "Worries priced into puts versus calls" },
-      { id: "alpha_05", name: "Spillover from linked stocks", category: "Linked stocks", zScore: 0.88, weight: 0.088, stance: "BULLISH", desc: "How a big fall in related stocks can pass through" },
-      { id: "alpha_06", name: "RSI divergence (14-day)", category: "Indicators", zScore: 1.34, weight: 0.071, stance: "BULLISH", desc: "Hidden bullish momentum divergence on daily close" },
-      { id: "alpha_07", name: "Big investor buying", category: "Institutional", zScore: 1.82, weight: 0.091, stance: "BULLISH", desc: "Large delivery-based buying by institutions" },
-      { id: "alpha_08", name: "News and filing sentiment", category: "News", zScore: 1.25, weight: 0.065, stance: "BULLISH", desc: "Tone of SEBI filings and financial news" },
-      { id: "alpha_09", name: "Regulatory backdrop", category: "Rules", zScore: 0.95, weight: 0.054, stance: "BULLISH", desc: "Effect of exchange circulars and watchlist status" },
-      { id: "alpha_10", name: "Bid-ask spread", category: "Liquidity", zScore: -0.42, weight: 0.045, stance: "NEUTRAL", desc: "How wide the gap is between buy and sell prices" },
-      { id: "alpha_11", name: "Pull back to average price", category: "Trend", zScore: 0.74, weight: 0.058, stance: "BULLISH", desc: "Distance from the multi-day volume-weighted price" },
-      { id: "alpha_12", name: "Volatility vs normal", category: "Risk", zScore: -0.92, weight: 0.048, stance: "BULLISH", desc: "How calm or choppy trading is compared to usual" },
-      { id: "alpha_13", name: "Options hedging pressure", category: "Options", zScore: 1.62, weight: 0.084, stance: "BULLISH", desc: "Dealer hedging flows near active strikes" },
-      { id: "alpha_14", name: "Put vs call interest", category: "Options", zScore: 1.10, weight: 0.061, stance: "BULLISH", desc: "Puts being written versus calls being held" },
-      { id: "alpha_15", name: "Sector co-movement", category: "Linked stocks", zScore: 0.52, weight: 0.051, stance: "NEUTRAL", desc: "How much it moves with its sector benchmark" },
-      { id: "alpha_16", name: "Price impact of big orders", category: "Liquidity", zScore: -0.38, weight: 0.042, stance: "BULLISH", desc: "How much a large order moves the price" },
-      { id: "alpha_17", name: "AI trend read", category: "AI", zScore: 1.55, weight: 0.092, stance: "BULLISH", desc: "AI attention over the last 60 trading days" },
-      { id: "alpha_18", name: "AI conviction", category: "AI", zScore: Number((conf * 2.2 - 0.5).toFixed(2)), weight: 0.098, stance: isBull ? "BULLISH" : "BEARISH", desc: "How strongly the trading AI believes in its call" }
-    ];
-  }, [forecastData]);
+  // 18-Alpha factor list is produced by the backend from live features and model weights.
+  const alphaFactors = useMemo(
+    () => (Array.isArray(forecastData?.alphaFactors) ? forecastData!.alphaFactors! : []),
+    [forecastData]
+  );
+  const availableAlphaCount = useMemo(
+    () => alphaFactors.filter((a) => a.available !== false).length,
+    [alphaFactors]
+  );
 
   // SVG Quantile Fan Chart Calculations
   const fanWidth = 900;
   const fanHeight = 360;
   const padding = { top: 25, right: 40, bottom: 35, left: 65 };
 
-  const trajectory = forecastData?.trajectory || [];
-  const currentPrice = forecastData?.currentPrice || 2480;
+  const trajectory = useMemo(
+    () => (Array.isArray(forecastData?.trajectory) ? forecastData!.trajectory : []),
+    [forecastData]
+  );
+  const currentPrice: number | null =
+    isNum(forecastData?.currentPrice) && forecastData!.currentPrice > 0
+      ? forecastData!.currentPrice
+      : null;
 
-  const { minVal, maxVal, fanPoints, polygon95, polygon80, pathMedian, pathBullish, pathBearish } = useMemo(() => {
-    if (!trajectory.length) {
-      return { minVal: currentPrice * 0.95, maxVal: currentPrice * 1.05, fanPoints: [], polygon95: "", polygon80: "", pathMedian: "", pathBullish: "", pathBearish: "" };
-    }
+  const fanGeometry = useMemo(() => {
+    if (!trajectory.length || currentPrice === null) return null;
 
     let min = currentPrice;
     let max = currentPrice;
@@ -167,19 +170,19 @@ export const AlphaForecasterView: React.FC = () => {
     }));
 
     // 95% Polygon
-    const upper95Pts = [`${originX},${originY}`, ...points.map(p => `${p.x},${p.yUpper95}`)];
-    const lower95Pts = [...points.map(p => `${p.x},${p.yLower95}`).reverse(), `${originX},${originY}`];
+    const upper95Pts = [`${originX},${originY}`, ...points.map((p) => `${p.x},${p.yUpper95}`)];
+    const lower95Pts = [...points.map((p) => `${p.x},${p.yLower95}`).reverse(), `${originX},${originY}`];
     const poly95 = `${upper95Pts.join(" ")} ${lower95Pts.join(" ")}`;
 
     // 80% Polygon
-    const upper80Pts = [`${originX},${originY}`, ...points.map(p => `${p.x},${p.yUpper80}`)];
-    const lower80Pts = [...points.map(p => `${p.x},${p.yLower80}`).reverse(), `${originX},${originY}`];
+    const upper80Pts = [`${originX},${originY}`, ...points.map((p) => `${p.x},${p.yUpper80}`)];
+    const lower80Pts = [...points.map((p) => `${p.x},${p.yLower80}`).reverse(), `${originX},${originY}`];
     const poly80 = `${upper80Pts.join(" ")} ${lower80Pts.join(" ")}`;
 
     // Median path
-    const medianPts = [`M ${originX} ${originY}`, ...points.map(p => `L ${p.x} ${p.y}`)].join(" ");
-    const bullPts = [`M ${originX} ${originY}`, ...points.map(p => `L ${p.x} ${p.yBull}`)].join(" ");
-    const bearPts = [`M ${originX} ${originY}`, ...points.map(p => `L ${p.x} ${p.yBear}`)].join(" ");
+    const medianPts = [`M ${originX} ${originY}`, ...points.map((p) => `L ${p.x} ${p.y}`)].join(" ");
+    const bullPts = [`M ${originX} ${originY}`, ...points.map((p) => `L ${p.x} ${p.yBull}`)].join(" ");
+    const bearPts = [`M ${originX} ${originY}`, ...points.map((p) => `L ${p.x} ${p.yBear}`)].join(" ");
 
     return {
       minVal: paddedMin,
@@ -191,24 +194,55 @@ export const AlphaForecasterView: React.FC = () => {
       pathBullish: bullPts,
       pathBearish: bearPts
     };
-  }, [trajectory, currentPrice, padding.left, padding.right, padding.top, padding.bottom, fanWidth, fanHeight]);
+  }, [trajectory, currentPrice]);
+
+  const fanPoints = fanGeometry?.fanPoints ?? [];
+  const lastTrajectoryPoint = trajectory.length > 0 ? trajectory[trajectory.length - 1] : null;
+  const invalidationLevel = isNum(forecastData?.invalidationLevel) ? forecastData!.invalidationLevel! : null;
+
+  const suggestedQuantity =
+    isNum(drlSignal?.recommendedQuantity) && drlSignal!.recommendedQuantity! > 0
+      ? Math.round(drlSignal!.recommendedQuantity! * kellyFraction * 2)
+      : null;
 
   const handleDeploySignal = () => {
-    const qty = drlSignal?.recommendedQuantity || 10;
-    const price = forecastData?.currentPrice || 2480;
+    if (currentPrice === null || suggestedQuantity === null || suggestedQuantity <= 0) {
+      setDeploymentStatus("Cannot place order until live price and a valid AI quantity are available.");
+      setTimeout(() => setDeploymentStatus(null), 4000);
+      return;
+    }
     const side = drlSignal?.recommendedAction === "SHORT" ? "SHORT" : "LONG";
 
     addPosition({
       symbol: selectedSymbol,
-      quantity: qty,
-      entry_price: price,
+      quantity: suggestedQuantity,
+      entry_price: currentPrice,
       side: side as "LONG" | "SHORT",
       leverage: 1.0
     });
 
-    setDeploymentStatus(`Position Deployed: ${qty} shares of ${selectedSymbol} (${side}) at ₹${price.toFixed(2)}`);
+    setDeploymentStatus(
+      `Position Deployed: ${suggestedQuantity} shares of ${selectedSymbol} (${side}) at ${fmtInr(currentPrice)}`
+    );
     setTimeout(() => setDeploymentStatus(null), 4000);
   };
+
+  // Target / reward-risk derived strictly from model trajectory & invalidation level
+  const targetUpper95 = isNum(lastTrajectoryPoint?.upperConfidence95) ? lastTrajectoryPoint!.upperConfidence95 : null;
+  const medianTarget = isNum(lastTrajectoryPoint?.basePrice) ? lastTrajectoryPoint!.basePrice : null;
+  const riskRewardText = (() => {
+    if (currentPrice === null || medianTarget === null || invalidationLevel === null) return "--";
+    const risk = currentPrice - invalidationLevel;
+    const reward = medianTarget - currentPrice;
+    if (!(risk > 0) || !(reward > 0)) return "--";
+    return `1 : ${(reward / risk).toFixed(2)}`;
+  })();
+
+  const trend = forecastData?.dominantTrend;
+  const trendColor =
+    trend === "BULLISH" ? "text-[#42A77A]" : trend === "BEARISH" ? "text-[#C45D62]" : "text-[#A7ADA8]";
+  const driftValue = isNum(forecastData?.expectedDriftPct) ? forecastData!.expectedDriftPct : null;
+  const confidenceValue = isNum(forecastData?.trendConfidence) ? forecastData!.trendConfidence : null;
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto text-[#F2F0E8] font-sans pb-16">
@@ -263,50 +297,75 @@ export const AlphaForecasterView: React.FC = () => {
           </div>
         </div>
 
-        {/* Telemetry Strip: CMP, Trend, Confidence, Drift, Kelly */}
+        {errorMessage && (
+          <div className="flex items-start justify-between gap-3 bg-[#C45D62]/10 border border-[#C45D62]/30 rounded-xs p-3 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-[#C45D62] shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold text-[#C45D62] uppercase tracking-wider text-[10px] font-sans">
+                  Live forecast unavailable
+                </div>
+                <div className="text-[#D8DCDA] leading-relaxed mt-0.5">{errorMessage}</div>
+              </div>
+            </div>
+            <button
+              onClick={() => fetchAlphaData(selectedSymbol)}
+              disabled={isLoading}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#C45D62]/40 text-[11px] font-semibold text-[#F2F0E8] hover:bg-[#C45D62]/20 shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Telemetry Strip: CMP, Trend, Confidence, Drift, Invalidation, AI call */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 font-mono text-xs">
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">Current price</div>
             <div className="text-base font-bold text-[#F2F0E8] font-mono-numbers">
-              ₹{(forecastData?.currentPrice || 2480).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+              {currentPrice !== null ? fmtInr(currentPrice) : "--"}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">Trend</div>
-            <div className={`text-sm font-bold flex items-center gap-1 ${
-              forecastData?.dominantTrend === "BULLISH" ? "text-[#42A77A]" : "text-[#C45D62]"
-            }`}>
-              {forecastData?.dominantTrend === "BULLISH" ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-              <span>{forecastData?.dominantTrend || "BULLISH"}</span>
+            <div className={`text-sm font-bold flex items-center gap-1 ${trendColor}`}>
+              {trend === "BULLISH" && <ArrowUpRight className="h-4 w-4" />}
+              {trend === "BEARISH" && <ArrowDownRight className="h-4 w-4" />}
+              <span>{trend || "--"}</span>
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">Confidence</div>
             <div className="text-base font-bold text-[#C8A96B] font-mono-numbers">
-              {forecastData?.trendConfidence || 74.2}%
+              {confidenceValue !== null ? `${confidenceValue.toFixed(1)}%` : "--"}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">Expected 20-day move</div>
-            <div className="text-base font-bold text-[#42A77A] font-mono-numbers">
-              +{(forecastData?.expectedDriftPct || 2.4).toFixed(2)}%
+            <div
+              className={`text-base font-bold font-mono-numbers ${
+                driftValue === null ? "text-[#68716C]" : driftValue >= 0 ? "text-[#42A77A]" : "text-[#C45D62]"
+              }`}
+            >
+              {driftValue !== null ? `${driftValue >= 0 ? "+" : ""}${driftValue.toFixed(2)}%` : "--"}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">Idea is wrong below</div>
             <div className="text-base font-bold text-[#C45D62] font-mono-numbers">
-              ₹{(forecastData?.invalidationLevel ? forecastData.invalidationLevel : ((forecastData?.currentPrice || 2480) * 0.965)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+              {invalidationLevel !== null ? fmtInr(invalidationLevel) : "--"}
             </div>
           </div>
 
           <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-1">
             <div className="text-[10px] text-[#68716C] uppercase font-sans">AI call</div>
             <div className="text-sm font-bold text-[#159570]">
-              {drlSignal?.recommendedAction || "ACCUMULATE"}
+              {drlSignal?.recommendedAction || "--"}
             </div>
           </div>
         </div>
@@ -351,133 +410,139 @@ export const AlphaForecasterView: React.FC = () => {
 
         {/* SVG Quantile Fan Chart Canvas */}
         <div className="relative w-full overflow-hidden bg-[#0C100F] p-2 rounded-xs border border-white/[0.065]">
-          <svg
-            viewBox={`0 0 ${fanWidth} ${fanHeight}`}
-            className="w-full h-auto text-[#A7ADA8] select-none"
-          >
-            <defs>
-              <linearGradient id="alphaFanGrad95" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#159570" stopOpacity="0.08" />
-                <stop offset="100%" stopColor="#0E6B50" stopOpacity="0.18" />
-              </linearGradient>
-              <linearGradient id="alphaFanGrad80" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#159570" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#0E6B50" stopOpacity="0.36" />
-              </linearGradient>
-            </defs>
+          {fanGeometry ? (
+            <svg
+              viewBox={`0 0 ${fanWidth} ${fanHeight}`}
+              className="w-full h-auto text-[#A7ADA8] select-none"
+            >
+              <defs>
+                <linearGradient id="alphaFanGrad95" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#159570" stopOpacity="0.08" />
+                  <stop offset="100%" stopColor="#0E6B50" stopOpacity="0.18" />
+                </linearGradient>
+                <linearGradient id="alphaFanGrad80" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#159570" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="#0E6B50" stopOpacity="0.36" />
+                </linearGradient>
+              </defs>
 
-            {/* Horizontal Price Grid Lines */}
-            {[0.2, 0.4, 0.6, 0.8].map((pct, idx) => {
-              const y = padding.top + pct * (fanHeight - padding.top - padding.bottom);
-              const val = maxVal - pct * (maxVal - minVal);
-              return (
-                <g key={idx}>
-                  <line
-                    x1={padding.left}
-                    y1={y}
-                    x2={fanWidth - padding.right}
-                    y2={y}
-                    stroke="rgba(255,255,255,0.05)"
-                    strokeDasharray="4 4"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={padding.left - 8}
-                    y={y + 3}
-                    fontSize="9"
-                    fontFamily="monospace"
-                    fill="#68716C"
-                    textAnchor="end"
-                  >
-                    ₹{Math.round(val).toLocaleString("en-IN")}
-                  </text>
-                </g>
-              );
-            })}
+              {/* Horizontal Price Grid Lines */}
+              {[0.2, 0.4, 0.6, 0.8].map((pct, idx) => {
+                const y = padding.top + pct * (fanHeight - padding.top - padding.bottom);
+                const val = fanGeometry.maxVal - pct * (fanGeometry.maxVal - fanGeometry.minVal);
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={padding.left}
+                      y1={y}
+                      x2={fanWidth - padding.right}
+                      y2={y}
+                      stroke="rgba(255,255,255,0.05)"
+                      strokeDasharray="4 4"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={padding.left - 8}
+                      y={y + 3}
+                      fontSize="9"
+                      fontFamily="monospace"
+                      fill="#68716C"
+                      textAnchor="end"
+                    >
+                      ₹{Math.round(val).toLocaleString("en-IN")}
+                    </text>
+                  </g>
+                );
+              })}
 
-            {/* 95% Confidence Fan Envelope */}
-            {polygon95 && (
-              <polygon
-                points={polygon95}
-                fill="url(#alphaFanGrad95)"
-                stroke="#159570"
-                strokeWidth="0.8"
-                strokeOpacity="0.3"
+              {/* 95% Confidence Fan Envelope */}
+              {fanGeometry.polygon95 && (
+                <polygon
+                  points={fanGeometry.polygon95}
+                  fill="url(#alphaFanGrad95)"
+                  stroke="#159570"
+                  strokeWidth="0.8"
+                  strokeOpacity="0.3"
+                />
+              )}
+
+              {/* 80% Confidence Fan Envelope */}
+              {fanGeometry.polygon80 && (
+                <polygon
+                  points={fanGeometry.polygon80}
+                  fill="url(#alphaFanGrad80)"
+                  stroke="#159570"
+                  strokeWidth="1"
+                  strokeOpacity="0.45"
+                />
+              )}
+
+              {/* Bullish Drift Path */}
+              <path
+                d={fanGeometry.pathBullish}
+                fill="none"
+                stroke="#42A77A"
+                strokeWidth="1.5"
+                strokeDasharray="4 3"
+                strokeOpacity="0.8"
               />
-            )}
 
-            {/* 80% Confidence Fan Envelope */}
-            {polygon80 && (
-              <polygon
-                points={polygon80}
-                fill="url(#alphaFanGrad80)"
-                stroke="#159570"
-                strokeWidth="1"
-                strokeOpacity="0.45"
+              {/* Bearish Drift Path */}
+              <path
+                d={fanGeometry.pathBearish}
+                fill="none"
+                stroke="#C45D62"
+                strokeWidth="1.5"
+                strokeDasharray="4 3"
+                strokeOpacity="0.8"
               />
-            )}
 
-            {/* Bullish Drift Path */}
-            <path
-              d={pathBullish}
-              fill="none"
-              stroke="#42A77A"
-              strokeWidth="1.5"
-              strokeDasharray="4 3"
-              strokeOpacity="0.8"
-            />
-
-            {/* Bearish Drift Path */}
-            <path
-              d={pathBearish}
-              fill="none"
-              stroke="#C45D62"
-              strokeWidth="1.5"
-              strokeDasharray="4 3"
-              strokeOpacity="0.8"
-            />
-
-            {/* Median Forecast Trajectory Line */}
-            <path
-              d={pathMedian}
-              fill="none"
-              stroke="#42A77A"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            {/* X-Axis Horizon Labels */}
-            {fanPoints.filter((_, idx) => idx % 4 === 0 || idx === fanPoints.length - 1).map((pt, idx) => (
-              <text
-                key={idx}
-                x={pt.x}
-                y={fanHeight - 10}
-                fontSize="9"
-                fontFamily="monospace"
-                fill="#68716C"
-                textAnchor="middle"
-              >
-                t+{pt.data.step}
-              </text>
-            ))}
-
-            {/* Interactive Points on Median Line */}
-            {fanPoints.map((pt, idx) => (
-              <circle
-                key={idx}
-                cx={pt.x}
-                cy={pt.y}
-                r={hoveredStepIndex === idx ? 5 : 2.5}
-                fill="#42A77A"
-                stroke="#080A09"
-                strokeWidth={hoveredStepIndex === idx ? 2 : 1}
-                className="cursor-pointer transition-all duration-200"
-                onMouseEnter={() => setHoveredStepIndex(idx)}
-                onMouseLeave={() => setHoveredStepIndex(null)}
+              {/* Median Forecast Trajectory Line */}
+              <path
+                d={fanGeometry.pathMedian}
+                fill="none"
+                stroke="#42A77A"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
-            ))}
-          </svg>
+
+              {/* X-Axis Horizon Labels */}
+              {fanPoints.filter((_, idx) => idx % 4 === 0 || idx === fanPoints.length - 1).map((pt, idx) => (
+                <text
+                  key={idx}
+                  x={pt.x}
+                  y={fanHeight - 10}
+                  fontSize="9"
+                  fontFamily="monospace"
+                  fill="#68716C"
+                  textAnchor="middle"
+                >
+                  t+{pt.data.step}
+                </text>
+              ))}
+
+              {/* Interactive Points on Median Line */}
+              {fanPoints.map((pt, idx) => (
+                <circle
+                  key={idx}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={hoveredStepIndex === idx ? 5 : 2.5}
+                  fill="#42A77A"
+                  stroke="#080A09"
+                  strokeWidth={hoveredStepIndex === idx ? 2 : 1}
+                  className="cursor-pointer transition-all duration-200"
+                  onMouseEnter={() => setHoveredStepIndex(idx)}
+                  onMouseLeave={() => setHoveredStepIndex(null)}
+                />
+              ))}
+            </svg>
+          ) : (
+            <div className="h-[220px] flex items-center justify-center text-xs text-[#68716C]">
+              {isLoading ? "Loading live forecast range..." : "No live forecast range loaded for this symbol."}
+            </div>
+          )}
 
           {/* Hover Step HUD Tooltip */}
           {hoveredStepIndex !== null && fanPoints[hoveredStepIndex] && (
@@ -488,15 +553,23 @@ export const AlphaForecasterView: React.FC = () => {
               </div>
               <div className="flex justify-between gap-4 text-[#F2F0E8] pt-0.5 tabular-nums">
                 <span className="font-sans text-[#A7ADA8]">Median Projected:</span>
-                <span className="font-semibold text-[#F2F0E8]">₹{fanPoints[hoveredStepIndex].data.basePrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                <span className="font-semibold text-[#F2F0E8]">
+                  ₹{fanPoints[hoveredStepIndex].data.basePrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </span>
               </div>
               <div className="flex justify-between gap-4 text-[#A7ADA8] tabular-nums">
                 <span className="font-sans text-[#68716C]">80% CI:</span>
-                <span>₹{fanPoints[hoveredStepIndex].data.lowerConfidence80.toFixed(2)} – ₹{fanPoints[hoveredStepIndex].data.upperConfidence80.toFixed(2)}</span>
+                <span>
+                  ₹{fanPoints[hoveredStepIndex].data.lowerConfidence80.toFixed(2)} - ₹
+                  {fanPoints[hoveredStepIndex].data.upperConfidence80.toFixed(2)}
+                </span>
               </div>
               <div className="flex justify-between gap-4 text-[#A7ADA8] tabular-nums">
                 <span className="font-sans text-[#68716C]">95% CI:</span>
-                <span>₹{fanPoints[hoveredStepIndex].data.lowerConfidence95.toFixed(2)} – ₹{fanPoints[hoveredStepIndex].data.upperConfidence95.toFixed(2)}</span>
+                <span>
+                  ₹{fanPoints[hoveredStepIndex].data.lowerConfidence95.toFixed(2)} - ₹
+                  {fanPoints[hoveredStepIndex].data.upperConfidence95.toFixed(2)}
+                </span>
               </div>
             </div>
           )}
@@ -514,60 +587,97 @@ export const AlphaForecasterView: React.FC = () => {
                 WHAT'S MOVING THIS STOCK
               </span>
             </div>
-            <span className="text-[10px] font-mono text-[#68716C]">All 18 signals</span>
+            <span className="text-[10px] font-mono text-[#68716C]">
+              {alphaFactors.length > 0
+                ? `${availableAlphaCount} of ${alphaFactors.length} signals live`
+                : "All 18 signals"}
+            </span>
           </div>
 
           <div className="overflow-x-auto max-h-[460px] overflow-y-auto pr-1">
-            <table className="w-full text-left text-xs font-mono tabular-nums">
-              <thead className="sticky top-0 bg-[#0C100F] border-b border-white/[0.065] text-[10px] text-[#A7ADA8] uppercase font-sans z-10">
-                <tr>
-                  <th className="py-2 px-2.5">Signal</th>
-                  <th className="py-2 px-2">Category</th>
-                  <th className="py-2 px-2 text-right">Strength</th>
-                  <th className="py-2 px-2 text-right">Weight</th>
-                  <th className="py-2 px-2 text-center">Stance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.03]">
-                {eighteenAlphas.map((alpha) => {
-                  const isBull = alpha.stance === "BULLISH";
-                  const isBear = alpha.stance === "BEARISH";
+            {alphaFactors.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#68716C]">
+                {isLoading ? "Loading live factor scores..." : "No live factor data loaded for this symbol."}
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs font-mono tabular-nums">
+                <thead className="sticky top-0 bg-[#0C100F] border-b border-white/[0.065] text-[10px] text-[#A7ADA8] uppercase font-sans z-10">
+                  <tr>
+                    <th className="py-2 px-2.5">Signal</th>
+                    <th className="py-2 px-2">Category</th>
+                    <th className="py-2 px-2 text-right">Strength</th>
+                    <th className="py-2 px-2 text-right">Weight</th>
+                    <th className="py-2 px-2 text-center">Stance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.03]">
+                  {alphaFactors.map((alpha) => {
+                    const isAvailable = alpha.available !== false;
+                    const isBull = alpha.stance === "BULLISH";
+                    const isBear = alpha.stance === "BEARISH";
+                    const z = isNum(alpha.zScore) ? alpha.zScore : null;
+                    const w = isNum(alpha.weight) ? alpha.weight : null;
 
-                  return (
-                    <tr key={alpha.id} className="hover:bg-[#161C19] transition-colors">
-                      <td className="py-2 px-2.5">
-                        <div className="font-semibold text-[#F2F0E8]">{alpha.name}</div>
-                        <div className="text-[10px] text-[#68716C] font-sans truncate max-w-[260px]">{alpha.desc}</div>
-                      </td>
-                      <td className="py-2 px-2">
-                        <span className="px-1.5 py-0.5 rounded-xs text-[9px] bg-[#161C19] border border-white/[0.065] text-[#A7ADA8] font-sans">
-                          {alpha.category}
-                        </span>
-                      </td>
-                      <td className={`py-2 px-2 text-right font-semibold ${
-                        alpha.zScore > 0 ? "text-[#42A77A]" : alpha.zScore < 0 ? "text-[#C45D62]" : "text-[#A7ADA8]"
-                      }`}>
-                        {alpha.zScore > 0 ? `+${alpha.zScore}` : alpha.zScore}
-                      </td>
-                      <td className="py-2 px-2 text-right text-[#A7ADA8]">
-                        {(alpha.weight * 100).toFixed(1)}%
-                      </td>
-                      <td className="py-2 px-2 text-center">
-                        <span className={`px-2 py-0.5 rounded-xs text-[9px] font-semibold border ${
-                          isBull 
-                            ? "bg-[#42A77A]/12 text-[#42A77A] border-[#42A77A]/25" 
-                            : isBear
-                            ? "bg-[#C45D62]/12 text-[#C45D62] border-[#C45D62]/25"
-                            : "bg-[#161C19] text-[#A7ADA8] border-white/[0.065]"
-                        }`}>
-                          {alpha.stance}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                    return (
+                      <tr
+                        key={alpha.id}
+                        className={`transition-colors ${isAvailable ? "hover:bg-[#161C19]" : "opacity-60"}`}
+                      >
+                        <td className="py-2 px-2.5">
+                          <div className="font-semibold text-[#F2F0E8]">{alpha.name}</div>
+                          <div className="text-[10px] text-[#68716C] font-sans truncate max-w-[260px]">{alpha.desc}</div>
+                        </td>
+                        <td className="py-2 px-2">
+                          <span className="px-1.5 py-0.5 rounded-xs text-[9px] bg-[#161C19] border border-white/[0.065] text-[#A7ADA8] font-sans">
+                            {alpha.category}
+                          </span>
+                        </td>
+                        <td
+                          className={`py-2 px-2 text-right font-semibold ${
+                            !isAvailable
+                              ? "text-[#68716C]"
+                              : z === null
+                              ? "text-[#68716C]"
+                              : z > 0
+                              ? "text-[#42A77A]"
+                              : z < 0
+                              ? "text-[#C45D62]"
+                              : "text-[#A7ADA8]"
+                          }`}
+                        >
+                          {isAvailable && z !== null ? (z > 0 ? `+${z.toFixed(2)}` : z.toFixed(2)) : "--"}
+                        </td>
+                        <td className="py-2 px-2 text-right text-[#A7ADA8]">
+                          {isAvailable && w !== null ? `${(w * 100).toFixed(1)}%` : "--"}
+                        </td>
+                        <td className="py-2 px-2 text-center">
+                          {!isAvailable ? (
+                            <span
+                              className="px-2 py-0.5 rounded-xs text-[9px] font-semibold border bg-[#161C19] text-[#68716C] border-white/[0.065]"
+                              title="Requires a live Level-2 order book connection"
+                            >
+                              UNAVAILABLE
+                            </span>
+                          ) : (
+                            <span
+                              className={`px-2 py-0.5 rounded-xs text-[9px] font-semibold border ${
+                                isBull
+                                  ? "bg-[#42A77A]/12 text-[#42A77A] border-[#42A77A]/25"
+                                  : isBear
+                                  ? "bg-[#C45D62]/12 text-[#C45D62] border-[#C45D62]/25"
+                                  : "bg-[#161C19] text-[#A7ADA8] border-white/[0.065]"
+                              }`}
+                            >
+                              {alpha.stance}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
 
@@ -608,22 +718,31 @@ export const AlphaForecasterView: React.FC = () => {
               <div className="bg-[#0C100F] border border-white/[0.04] rounded-xs p-3 space-y-2 pt-2">
                 <div className="flex justify-between">
                   <span className="text-[#68716C] font-sans">Suggested Quantity:</span>
-                  <span className="font-semibold text-[#F2F0E8]">{Math.round((drlSignal?.recommendedQuantity || 10) * kellyFraction * 2)} units</span>
+                  <span className="font-semibold text-[#F2F0E8]">
+                    {suggestedQuantity !== null ? `${suggestedQuantity} units` : "--"}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#68716C] font-sans">Signal uncertainty:</span>
-                  <span className="text-[#42A77A] font-semibold">{drlSignal?.policyEntropy?.toFixed(3) || "0.214"} (clear signal)</span>
+                  <span className="text-[#42A77A] font-semibold">
+                    {isNum(drlSignal?.policyEntropy) ? `${drlSignal!.policyEntropy!.toFixed(3)}` : "--"}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#68716C] font-sans">Expected value:</span>
-                  <span className="text-[#C8A96B] font-semibold">+{drlSignal?.stateValue?.toFixed(2) || "1.42"}</span>
+                  <span className="text-[#C8A96B] font-semibold">
+                    {isNum(drlSignal?.stateValue)
+                      ? `${drlSignal!.stateValue! >= 0 ? "+" : ""}${drlSignal!.stateValue!.toFixed(2)}`
+                      : "--"}
+                  </span>
                 </div>
               </div>
 
               {/* Direct Deployment Button */}
               <button
                 onClick={handleDeploySignal}
-                className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] text-[#F2F0E8] text-xs font-semibold uppercase tracking-wider py-2.5 rounded-xs transition-colors shadow-sm cursor-pointer"
+                disabled={currentPrice === null || suggestedQuantity === null || suggestedQuantity <= 0}
+                className="w-full flex items-center justify-center gap-2 bg-[#159570] hover:bg-[#0E6B50] disabled:opacity-40 disabled:cursor-not-allowed text-[#F2F0E8] text-xs font-semibold uppercase tracking-wider py-2.5 rounded-xs transition-colors shadow-sm cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>Place Order ({selectedSymbol})</span>
@@ -652,17 +771,21 @@ export const AlphaForecasterView: React.FC = () => {
             </div>
 
             <p className="text-[#A7ADA8] leading-relaxed">
-              {forecastData?.traderTakeaway || `The AI sees the uptrend continuing. Consider entering near support at ₹${(currentPrice * 0.99).toFixed(1)} with stop loss anchored at invalidation level ₹${(currentPrice * 0.965).toFixed(1)}.`}
+              {forecastData?.traderTakeaway ||
+                forecastData?.forecastNarrative ||
+                "No execution takeaway was produced for the current live forecast."}
             </p>
 
             <div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1">
               <div className="bg-[#111614] border border-white/[0.04] p-2 rounded-xs">
-                <span className="text-[#68716C] block font-sans text-[10px]">Target (95% CI):</span>
-                <span className="text-[#42A77A] font-semibold">₹{(currentPrice * 1.052).toFixed(2)}</span>
+                <span className="text-[#68716C] block font-sans text-[10px]">Upper 95% band:</span>
+                <span className="text-[#42A77A] font-semibold">
+                  {targetUpper95 !== null ? fmtInr(targetUpper95) : "--"}
+                </span>
               </div>
               <div className="bg-[#111614] border border-white/[0.04] p-2 rounded-xs">
                 <span className="text-[#68716C] block font-sans text-[10px]">Risk:Reward:</span>
-                <span className="text-[#C8A96B] font-semibold">1 : 2.8</span>
+                <span className="text-[#C8A96B] font-semibold">{riskRewardText}</span>
               </div>
             </div>
           </div>
