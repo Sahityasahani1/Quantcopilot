@@ -157,7 +157,12 @@ export const OptionChain: React.FC<OptionChainProps> = React.memo(({ onSelectCon
             )}
           </select>
           {fnoOptionChain?.is_simulated && (
-            <span className="px-1.5 py-0.5 text-[9px] bg-[#B89655]/20 text-[#C8A96B] border border-[#B89655]/30 rounded-sm">
+            <span className="px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider bg-[#B89655]/20 text-[#C8A96B] border border-[#B89655]/30 rounded-sm">
+              SIMULATED / DELAYED REFERENCE
+            </span>
+          )}
+          {fnoOptionChain?.is_simulated && (
+            <span className="px-1.5 py-0.5 text-[9px] bg-[#161C19] text-[#A7ADA8] border border-white/[0.08] rounded-sm">
               MODEL / NO LIVE BROKER OI
             </span>
           )}

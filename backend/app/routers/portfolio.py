@@ -69,8 +69,8 @@ def verify_customer_access(
             )
         return token_cid
 
-    # Allow default demo sandbox accounts for development/demo ease
-    if customer_id.lower() in ("cust_sahitya", "cust_demo"):
+    # Allow default demo sandbox accounts only in local development
+    if settings.ENVIRONMENT.lower() == "development" and customer_id.lower() in ("cust_sahitya", "cust_demo"):
         return customer_id
 
     raise HTTPException(

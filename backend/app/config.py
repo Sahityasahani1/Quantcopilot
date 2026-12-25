@@ -63,6 +63,9 @@ class Settings(BaseSettings):
                 raise RuntimeError("AUTH_REQUIRED must be true in production/staging.")
             if not self.ML_WORKER_URL:
                 raise RuntimeError("ML_WORKER_URL must point at the ML worker in production/staging.")
+        if env == "production":
+            if not self.DATA_STRICT_MODE:
+                raise RuntimeError("DATA_STRICT_MODE must be true in production; synthesized fallback data is forbidden.")
         if env == "production" and "*" in self.CORS_ORIGINS:
             raise RuntimeError("Wildcard CORS_ORIGINS='*' is forbidden in production.")
 

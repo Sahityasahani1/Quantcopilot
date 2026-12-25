@@ -35,9 +35,12 @@ export const CustomerLoginModal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<"switch" | "login" | "register">("switch");
   
+  // Demo defaults and password hints are only exposed in local development builds
+  const isDevEnv = process.env.NODE_ENV === "development";
+
   // Login form
-  const [loginIdentifier, setLoginIdentifier] = useState("sahitya@quantcopilot.ai");
-  const [loginPassword, setLoginPassword] = useState("quant123");
+  const [loginIdentifier, setLoginIdentifier] = useState(isDevEnv ? "sahitya@quantcopilot.ai" : "");
+  const [loginPassword, setLoginPassword] = useState(isDevEnv ? "quant123" : "");
   
   // Register form
   const [regName, setRegName] = useState("");
@@ -82,9 +85,17 @@ export const CustomerLoginModal: React.FC = () => {
   };
 
   const handleQuickSwitch = async (profile: CustomerProfile) => {
+    if (!isDevEnv) {
+      // Outside local development, never auto-submit a shared demo passcode.
+      setLoginIdentifier(profile.email || profile.customer_id);
+      setLoginPassword("");
+      setActiveTab("login");
+      setStatusMessage({ type: "error", text: "Please enter your password to switch to this account." });
+      return;
+    }
     setIsLoading(true);
     setStatusMessage(null);
-    // Standard accounts use default passcode quant123
+    // Local development seed accounts use the default passcode quant123
     const result = await loginCustomer(profile.customer_id, "quant123");
     setIsLoading(false);
 
@@ -270,7 +281,9 @@ export const CustomerLoginModal: React.FC = () => {
           <div className="p-5 space-y-3 max-h-[380px] overflow-y-auto">
             <div className="text-[11px] text-[#A7ADA8] font-sans mb-1 flex items-center justify-between">
               <span>Select an account stored in your custom database:</span>
-              <span className="font-mono text-[10px] text-[#68716C]">Default PIN: quant123</span>
+              {isDevEnv && (
+                <span className="font-mono text-[10px] text-[#68716C]">Default PIN: quant123</span>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -345,7 +358,7 @@ export const CustomerLoginModal: React.FC = () => {
                 type="text"
                 value={loginIdentifier}
                 onChange={(e) => setLoginIdentifier(e.target.value)}
-                placeholder="e.g. sahitya@quantcopilot.ai or cust_sahitya"
+                placeholder={isDevEnv ? "e.g. sahitya@quantcopilot.ai or cust_sahitya" : "Enter your email or customer ID"}
                 className="w-full bg-[#141A17] border border-white/[0.08] focus:border-[#159570] rounded px-3 py-2 text-xs text-[#F2F0E8] outline-none font-mono transition-colors"
                 required
               />
@@ -363,9 +376,11 @@ export const CustomerLoginModal: React.FC = () => {
                 className="w-full bg-[#141A17] border border-white/[0.08] focus:border-[#159570] rounded px-3 py-2 text-xs text-[#F2F0E8] outline-none font-mono transition-colors"
                 required
               />
-              <span className="text-[10px] text-[#68716C] font-mono">
-                Hint: Demo accounts use &quot;quant123&quot;
-              </span>
+              {isDevEnv && (
+                <span className="text-[10px] text-[#68716C] font-mono">
+                  Hint: Demo accounts use &quot;quant123&quot;
+                </span>
+              )}
             </div>
 
             <button
