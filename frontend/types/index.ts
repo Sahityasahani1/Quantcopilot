@@ -206,7 +206,8 @@ export type ActiveTab =
   | "alpha_forecaster"
   | "sebi_surveillance"
   | "orders"
-  | "settings";
+  | "settings"
+  | "system_graph";
 
 export interface CandleData {
   time: number;

@@ -17,7 +17,8 @@ import {
   Target,
   ClipboardList,
   BrainCircuit,
-  Binary
+  Binary,
+  GitFork
 } from "lucide-react";
 
 interface NavItem {
@@ -145,6 +146,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: "settings", 
           label: "Preferences & Limits", 
           icon: <Settings className="h-4 w-4" /> 
+        },
+        {
+          id: "system_graph",
+          label: "System & API Graph",
+          icon: <GitFork className="h-4 w-4" />,
+          badge: "81",
+          badgeVariant: "emerald"
         }
       ]
     }

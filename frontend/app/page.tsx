@@ -27,6 +27,7 @@ import { WatchlistAuditView } from "../components/trading/WatchlistAuditView";
 import { SebiSurveillanceView } from "../components/trading/SebiSurveillanceView";
 import { AlphaForecasterView } from "../components/trading/AlphaForecasterView";
 import { WorkstationSettingsView } from "../components/WorkstationSettingsView";
+import { SystemGraphView } from "../components/SystemGraphView";
 import { OrdersBlotter } from "../components/trading/OrdersBlotter";
 import { CustomerLoginModal } from "../components/CustomerLoginModal";
 import { LiveTickPrice } from "../components/common/LiveTickPrice";
@@ -149,6 +150,14 @@ export default function Home() {
     return (
       <div key="strategy" className="space-y-6 max-w-[1600px] mx-auto animate-fade-in-up">
         <StrategyLab />
+      </div>
+    );
+  }
+
+  if (activeTab === "system_graph") {
+    return (
+      <div key="system_graph" className="space-y-6 max-w-[1600px] mx-auto animate-fade-in-up">
+        <SystemGraphView />
       </div>
     );
   }
