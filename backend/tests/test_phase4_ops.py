@@ -69,7 +69,8 @@ def test_health_probes_and_prometheus_metrics(monkeypatch):
     client = TestClient(app)
 
     assert client.get("/health/live").status_code == 200
-    assert client.get("/health/ready").status_code == 200
+    assert client.get("/health").status_code == 200
+    assert client.get("/health/ready").status_code in (200, 503)
 
     metrics = client.get("/metrics")
     assert metrics.status_code == 200

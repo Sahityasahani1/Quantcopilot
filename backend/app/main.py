@@ -4,7 +4,7 @@ import asyncio
 
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from app.config import settings
 from app.database import init_db_pools, close_db_pools, get_pg_pool, get_redis_client
 from app.auth.middleware import AuthGateMiddleware
@@ -64,9 +64,7 @@ async def market_tickers_alias(
     return await nse_market.get_indian_market_tickers(exchange=exchange, redis_client=redis_client)
 
 
-@app.get("/health", response_model=SystemHealthSchema)
-@app.get("/health/ready", response_model=SystemHealthSchema)
-async def health_check() -> SystemHealthSchema:
+async def _probe_dependencies() -> SystemHealthSchema:
     pg_pool = await get_pg_pool()
     redis_client = await get_redis_client()
 
@@ -88,8 +86,27 @@ async def health_check() -> SystemHealthSchema:
         status="HEALTHY" if postgres_connected and redis_connected else "DEGRADED",
         postgres_connected=postgres_connected,
         redis_connected=redis_connected,
-        version=settings.VERSION
+        version=settings.VERSION,
     )
+
+
+@app.get("/health", response_model=SystemHealthSchema)
+async def health_check() -> SystemHealthSchema:
+    """Dashboard health summary; returns 200 with HEALTHY or DEGRADED status."""
+    return await _probe_dependencies()
+
+
+@app.get(
+    "/health/ready",
+    response_model=SystemHealthSchema,
+    responses={503: {"model": SystemHealthSchema}},
+)
+async def readiness_check():
+    """Readiness probe; returns 503 when PostgreSQL or Redis is unavailable."""
+    payload = await _probe_dependencies()
+    if payload.status != "HEALTHY":
+        return JSONResponse(status_code=503, content=payload.model_dump())
+    return payload
 
 
 @app.get("/health/live")
