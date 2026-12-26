@@ -14,6 +14,15 @@ on:
         options:
           - staging
           - production
+      image_tag:
+        description: Optional release tag override (defaults to branch/tag ref)
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-push:
@@ -22,56 +31,293 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      api_digest: ${{ steps.build-api.outputs.digest }}
+      ml_digest: ${{ steps.build-ml.outputs.digest }}
+      frontend_digest: ${{ steps.build-frontend.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify ML checkpoint manifest
+        run: python -m ml_service.checkpoint_sync --verify --manifest-only
+
+      - name: Resolve canonical image tag
+        id: meta
+        run: |
+          TAG="${{ inputs.image_tag || github.ref_name }}"
+          TAG="${TAG//\//-}"
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build API Gateway image
+      - name: Build & Push API Gateway image
+        id: build-api
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
-          push: ${{ github.event_name == 'push' }}
-          tags: ghcr.io/${{ github.repository_owner }}/quantcopilot-api:${{ github.ref_name }}
+          context: .
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-api:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-api:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: Build ML Worker image
+      - name: Build & Push ML Worker image
+        id: build-ml
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./ml_service/Dockerfile
-          push: ${{ github.event_name == 'push' }}
-          tags: ghcr.io/${{ github.repository_owner }}/quantcopilot-ml:${{ github.ref_name }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-ml:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-ml:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - name: Build Frontend image
+      - name: Build & Push Frontend image
+        id: build-frontend
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
-          push: ${{ github.event_name == 'push' }}
-          tags: ghcr.io/${{ github.repository_owner }}/quantcopilot-frontend:${{ github.ref_name }}
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.PUBLIC_API_URL || vars.STAGING_API_URL || 'http://127.0.0.1:8000' }}
+            NEXT_PUBLIC_WS_URL=${{ vars.PUBLIC_WS_URL || vars.STAGING_WS_URL || 'ws://127.0.0.1:8000' }}
+            NEXT_PUBLIC_AUTH_REQUIRED=true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-frontend:${{ steps.meta.outputs.image_tag }}
+            ghcr.io/${{ github.repository_owner }}/quantcopilot-frontend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  deploy:
-    name: Alembic Migrate & Canary Rollout
+      - name: Publish image digests summary
+        run: |
+          {
+            echo "### Release Image Digests (${{ steps.meta.outputs.image_tag }})"
+            echo "- \`quantcopilot-api\`: \`${{ steps.build-api.outputs.digest }}\`"
+            echo "- \`quantcopilot-ml\`: \`${{ steps.build-ml.outputs.digest }}\`"
+            echo "- \`quantcopilot-frontend\`: \`${{ steps.build-frontend.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    name: Deploy Staging (Migrate -> Rollout -> Smoke)
     needs: build-and-push
+    if: ${{ github.event_name == 'push' || inputs.target_env == 'staging' }}
     runs-on: ubuntu-latest
-    environment: ${{ inputs.target_env || 'staging' }}
+    environment: staging
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Kubernetes manifests structure
+      - name: Validate Staging Kustomize manifests
         run: |
-          python -c "import yaml; docs = list(yaml.safe_load_all(open('deploy/k8s/deployments.yaml'))); assert len(docs) >= 8"
+          python -c "
+          import glob, yaml
+          for p in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
+              list(yaml.safe_load_all(open(p)))
+          "
 
-      - name: Staging Alembic & Rollout Hook
+      - name: Set up kubectl
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure staging kubeconfig
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        env:
+          KUBE_CFG: ${{ secrets.KUBE_CONFIG_STAGING }}
+        run: |
+          set -euo pipefail
+          test -n "$KUBE_CFG" || { echo "Missing KUBE_CONFIG_STAGING secret"; exit 1; }
+          if printf '%s' "$KUBE_CFG" | grep -q 'apiVersion:'; then
+            printf '%s\n' "$KUBE_CFG" > "$RUNNER_TEMP/kubeconfig"
+          else
+            printf '%s' "$KUBE_CFG" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          fi
+          chmod 600 "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Sync checkpoints & run Alembic migration Job (Staging)
         if: ${{ vars.DEPLOY_ENABLED == 'true' }}
         run: |
-          echo "Deploying tag ${{ github.ref_name }} to ${{ inputs.target_env || 'staging' }}"
-          # kubectl apply -f deploy/k8s/deployments.yaml
-          # alembic -c backend/alembic.ini upgrade head
+          set -euo pipefail
+          NS="quantcopilot"
+          OWNER="${{ github.repository_owner }}"
+          SHA="${{ github.sha }}"
+
+          kubectl apply -k deploy/k8s/overlays/staging --dry-run=server
+          kubectl apply -k deploy/k8s/overlays/staging
+
+          if [ "${{ vars.CHECKPOINT_SYNC_ENABLED || 'false' }}" = "true" ]; then
+            kubectl delete job checkpoints-sync -n "$NS" --ignore-not-found
+            sed "s|ghcr.io/sahityasahani1/quantcopilot-ml:latest|ghcr.io/${OWNER}/quantcopilot-ml:${SHA}|g" \
+              deploy/k8s/base/checkpoints-sync-job.yaml | kubectl apply -f -
+            kubectl wait --for=condition=complete job/checkpoints-sync -n "$NS" --timeout=600s
+          fi
+
+          kubectl delete job alembic-migrate -n "$NS" --ignore-not-found
+          sed "s|ghcr.io/sahityasahani1/quantcopilot-api:latest|ghcr.io/${OWNER}/quantcopilot-api:${SHA}|g" \
+            deploy/k8s/base/migrate-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/alembic-migrate -n "$NS" --timeout=300s
+
+      - name: Rollout Staging workloads
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          NS="quantcopilot"
+          OWNER="${{ github.repository_owner }}"
+          SHA="${{ github.sha }}"
+
+          kubectl set image deployment/api-gateway -n "$NS" api-gateway="ghcr.io/${OWNER}/quantcopilot-api:${SHA}"
+          kubectl set image deployment/ml-worker -n "$NS" \
+            verify-checkpoints="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}" \
+            ml-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/feed-worker -n "$NS" feed-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/scheduler-worker -n "$NS" scheduler-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/frontend -n "$NS" frontend="ghcr.io/${OWNER}/quantcopilot-frontend:${SHA}"
+
+          for dep in ml-worker api-gateway feed-worker scheduler-worker frontend; do
+            kubectl rollout status "deployment/${dep}" -n "$NS" --timeout=300s
+          done
+
+      - name: Post-deploy Staging smoke checks
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          BASE="${{ vars.STAGING_API_URL }}"
+          test -n "$BASE" || { echo "Missing STAGING_API_URL variable"; exit 1; }
+          curl -fsS "${BASE}/health/live"
+          curl -fsS "${BASE}/health/ready"
+          curl -fsS -o /dev/null "${BASE}/"
+
+      - name: Automatic Staging rollback on failure
+        if: ${{ failure() && vars.DEPLOY_ENABLED == 'true' && env.KUBECONFIG != '' }}
+        run: |
+          NS="quantcopilot"
+          for dep in api-gateway ml-worker feed-worker scheduler-worker frontend; do
+            kubectl rollout undo "deployment/${dep}" -n "$NS" || true
+          done
+
+  deploy-production:
+    name: Deploy Production (Approval -> Migrate -> Rollout -> Smoke)
+    needs: [build-and-push, deploy-staging]
+    if: ${{ always() && needs.build-and-push.result == 'success' && ((github.event_name == 'push' && needs.deploy-staging.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.target_env == 'production')) }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Production Kustomize manifests
+        run: |
+          python -c "
+          import glob, yaml
+          for p in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
+              list(yaml.safe_load_all(open(p)))
+          "
+
+      - name: Set up kubectl
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure production kubeconfig
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        env:
+          KUBE_CFG: ${{ secrets.KUBE_CONFIG_PRODUCTION }}
+        run: |
+          set -euo pipefail
+          test -n "$KUBE_CFG" || { echo "Missing KUBE_CONFIG_PRODUCTION secret"; exit 1; }
+          if printf '%s' "$KUBE_CFG" | grep -q 'apiVersion:'; then
+            printf '%s\n' "$KUBE_CFG" > "$RUNNER_TEMP/kubeconfig"
+          else
+            printf '%s' "$KUBE_CFG" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          fi
+          chmod 600 "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Sync checkpoints & run Alembic migration Job (Production)
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          NS="quantcopilot"
+          OWNER="${{ github.repository_owner }}"
+          SHA="${{ github.sha }}"
+
+          kubectl apply -k deploy/k8s/overlays/production --dry-run=server
+          kubectl apply -k deploy/k8s/overlays/production
+
+          if [ "${{ vars.CHECKPOINT_SYNC_ENABLED || 'false' }}" = "true" ]; then
+            kubectl delete job checkpoints-sync -n "$NS" --ignore-not-found
+            sed "s|ghcr.io/sahityasahani1/quantcopilot-ml:latest|ghcr.io/${OWNER}/quantcopilot-ml:${SHA}|g" \
+              deploy/k8s/base/checkpoints-sync-job.yaml | kubectl apply -f -
+            kubectl wait --for=condition=complete job/checkpoints-sync -n "$NS" --timeout=600s
+          fi
+
+          kubectl delete job alembic-migrate -n "$NS" --ignore-not-found
+          sed "s|ghcr.io/sahityasahani1/quantcopilot-api:latest|ghcr.io/${OWNER}/quantcopilot-api:${SHA}|g" \
+            deploy/k8s/base/migrate-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/alembic-migrate -n "$NS" --timeout=300s
+
+      - name: Rollout Production workloads
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          NS="quantcopilot"
+          OWNER="${{ github.repository_owner }}"
+          SHA="${{ github.sha }}"
+
+          kubectl set image deployment/api-gateway -n "$NS" api-gateway="ghcr.io/${OWNER}/quantcopilot-api:${SHA}"
+          kubectl set image deployment/ml-worker -n "$NS" \
+            verify-checkpoints="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}" \
+            ml-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/feed-worker -n "$NS" feed-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/scheduler-worker -n "$NS" scheduler-worker="ghcr.io/${OWNER}/quantcopilot-ml:${SHA}"
+          kubectl set image deployment/frontend -n "$NS" frontend="ghcr.io/${OWNER}/quantcopilot-frontend:${SHA}"
+
+          for dep in ml-worker api-gateway feed-worker scheduler-worker frontend; do
+            kubectl rollout status "deployment/${dep}" -n "$NS" --timeout=300s
+          done
+
+      - name: Post-deploy Production smoke checks
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          BASE="${{ vars.PRODUCTION_API_URL }}"
+          test -n "$BASE" || { echo "Missing PRODUCTION_API_URL variable"; exit 1; }
+          curl -fsS "${BASE}/health/live"
+          curl -fsS "${BASE}/health/ready"
+          curl -fsS -o /dev/null "${BASE}/"
+
+      - name: Automatic Production rollback on failure
+        if: ${{ failure() && vars.DEPLOY_ENABLED == 'true' && env.KUBECONFIG != '' }}
+        run: |
+          NS="quantcopilot"
+          for dep in api-gateway ml-worker feed-worker scheduler-worker frontend; do
+            kubectl rollout undo "deployment/${dep}" -n "$NS" || true
+          done
+
+      - name: Production release notes summary
+        run: |
+          {
+            echo "### Production Release Deployed (${{ needs.build-and-push.outputs.image_tag }})"
+            echo "- Commit SHA: \`${{ github.sha }}\`"
+            echo "- API Digest: \`${{ needs.build-and-push.outputs.api_digest }}\`"
+            echo "- ML Digest: \`${{ needs.build-and-push.outputs.ml_digest }}\`"
+            echo "- Frontend Digest: \`${{ needs.build-and-push.outputs.frontend_digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

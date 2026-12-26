@@ -39,9 +39,16 @@ jobs:
       - name: Backend + ML test suite (with coverage report)
         run: pytest backend/tests ml_service/tests -q
 
-      - name: Kubernetes & monitoring config sanity check
+      - name: Kubernetes, Compose & monitoring config sanity check
         run: |
-          python -c "import yaml; list(yaml.safe_load_all(open('deploy/k8s/deployments.yaml'))); yaml.safe_load(open('deploy/monitoring/prometheus.yml')); yaml.safe_load(open('deploy/monitoring/alerts.yml')); yaml.safe_load(open('docker-compose.yml'))"
+          python -c "
+          import glob, yaml
+          for p in sorted(glob.glob('deploy/k8s/**/*.yaml', recursive=True)):
+              list(yaml.safe_load_all(open(p)))
+          for p in ('deploy/monitoring/prometheus.yml', 'deploy/monitoring/prometheus.compose.yml', 'deploy/monitoring/alerts.yml', 'docker-compose.yml', 'docker-compose.prod.yml'):
+              yaml.safe_load(open(p))
+          "
+          python -m ml_service.checkpoint_sync --verify --manifest-only
 
       - name: Locked model accuracy gate
         if: ${{ hashFiles('ml_service/checkpoints/phase1_oos_report.json') != '' }}
@@ -190,6 +197,7 @@ jobs:
           context: .
           file: ml_service/Dockerfile
           push: false
+          load: true
           tags: quantcopilot/ml-worker:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -202,14 +210,138 @@ jobs:
         with:
           context: ./frontend
           push: false
+          load: true
           tags: quantcopilot/frontend:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Scan backend image with Trivy
+      - name: Runtime smoke test — API gateway, ML worker, Frontend
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f smoke-api smoke-ml-unready smoke-ml-ready smoke-frontend >/dev/null 2>&1 || true
+            rm -rf /tmp/smoke_ckpts
+          }
+          trap cleanup EXIT
+
+          # 1. API Gateway container
+          docker run -d --name smoke-api -p 18000:8000 \
+            -e ENVIRONMENT=development \
+            -e AUTH_REQUIRED=false \
+            quantcopilot/api:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18000/health/live; then
+              echo ""
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs smoke-api
+              exit 1
+            fi
+            sleep 2
+          done
+
+          # 2. ML Worker container without checkpoints (/health/live=200, /health/ready=503)
+          docker run -d --name smoke-ml-unready -p 18100:8100 \
+            quantcopilot/ml-worker:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18100/health/live; then
+              echo ""
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs smoke-ml-unready
+              exit 1
+            fi
+            sleep 2
+          done
+          READY_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18100/health/ready)
+          echo "ML worker unready code: $READY_CODE"
+          test "$READY_CODE" = "503"
+          docker rm -f smoke-ml-unready
+
+          # 3. ML Worker container with fixture checkpoints (/health/ready=200)
+          mkdir -p /tmp/smoke_ckpts
+          for f in ensemble_forecaster.pkl temporal_forecaster.pt temporal_forecaster.onnx \
+                   causal_gat.pt causal_gat.onnx drl_agent.pt drl_agent.onnx \
+                   meta_labeling.pkl finbert_int8.onnx; do
+            printf 'ci-fixture' > "/tmp/smoke_ckpts/$f"
+          done
+          docker run -d --name smoke-ml-ready -p 18100:8100 \
+            -v /tmp/smoke_ckpts:/app/ml_service/checkpoints:ro \
+            quantcopilot/ml-worker:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18100/health/ready; then
+              echo ""
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs smoke-ml-ready
+              exit 1
+            fi
+            sleep 2
+          done
+
+          # 4. Frontend container
+          docker run -d --name smoke-frontend -p 13000:3000 \
+            quantcopilot/frontend:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:13000/; then
+              echo "Frontend healthy"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs smoke-frontend
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Compose stack smoke test
+        run: |
+          set -euo pipefail
+          cleanup_compose() {
+            docker compose --env-file /tmp/ci.env down -v --remove-orphans >/dev/null 2>&1 || true
+            rm -f /tmp/ci.env
+          }
+          trap cleanup_compose EXIT
+
+          printf '%s\n' \
+            'ENVIRONMENT=development' \
+            'AUTH_REQUIRED=true' \
+            'DATA_STRICT_MODE=false' \
+            'SECRET_KEY=ci-compose-smoke-secret-key-0123456789abcdef' \
+            'POSTGRES_USER=quantcopilot' \
+            'POSTGRES_PASSWORD=ci-postgres-password-1234' \
+            'POSTGRES_DB=quantcopilot' \
+            'NEXT_PUBLIC_API_URL=http://127.0.0.1:8000' \
+            'NEXT_PUBLIC_WS_URL=ws://127.0.0.1:8000' \
+            > /tmp/ci.env
+
+          docker compose --env-file /tmp/ci.env up -d --build timescaledb redis ml_worker api_gateway frontend
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/health/ready && curl -fsS -o /dev/null http://127.0.0.1:3000/; then
+              echo "Compose smoke healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose --env-file /tmp/ci.env logs --tail=80
+          exit 1
+
+      - name: Scan backend image with Trivy (HIGH report, non-blocking)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: quantcopilot/api:${{ github.sha }}
           format: "table"
           exit-code: "0"
-          severity: "CRITICAL,HIGH"
+          severity: "HIGH"
+
+      - name: Scan backend image with Trivy (CRITICAL fail gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: quantcopilot/api:${{ github.sha }}
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "CRITICAL"
