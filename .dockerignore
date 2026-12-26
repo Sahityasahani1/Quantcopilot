@@ -20,6 +20,9 @@ ml_service/checkpoints_backup_*
 backups
 data
 NSE-Data-bank-main
+archive
+docs
+research_paper_figures
 *.docx
 *.pdf
 .env

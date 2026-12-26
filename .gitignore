@@ -108,7 +108,8 @@ yarn-error.log*
 *.log
 backups/
 
-# Temporary Docs & Training Logs
+# Temporary Docs, Archive & Training Logs
+archive/
 *.docx
 clf_dir_log.txt
 logs_phase1_*.txt

@@ -55,17 +55,17 @@ This document provides a complete, structured map of the **QuantCopilot** codeba
 | :--- | :--- |
 | `.github/workflows/ci.yml` | CI pipeline: `ruff`, `bandit -lll`, `pytest`, YAML validation, model accuracy gate, `tsc`, Vitest, `next build`, Playwright E2E, Docker image builds. |
 | `.github/workflows/cd.yml` | Release / deployment workflow. |
-| `docker-compose.yml` | Multi-service stack (PostgreSQL/TimescaleDB, Redis, API gateway, ML worker, frontend, Prometheus/Grafana). |
-| `.env.staging.example`, `backend/.env.example` | Environment templates (`DATABASE_URL`, `REDIS_URL`, `AUTH_REQUIRED`, `DATA_STRICT_MODE`, `SECRET_KEY`, `CORS_ORIGINS`, `ML_WORKER_URL`). |
+| `docker-compose.yml`, `docker-compose.prod.yml` | Multi-service stack (TimescaleDB, Redis, API gateway, ML worker, frontend, Prometheus/Grafana) + production override. |
+| `.env.staging.example`, `.env.production.example`, `backend/.env.example` | Environment templates (`DATABASE_URL`, `REDIS_URL`, `AUTH_REQUIRED`, `DATA_STRICT_MODE`, `SECRET_KEY`, `CORS_ORIGINS`, `ML_WORKER_URL`). |
 | `run.ps1`, `run_infra.ps1`, `run.sh` | Local startup orchestration scripts (`run_infra.ps1` manages local PostgreSQL 5433 + Redis 6379). |
-| `README.md`, `LICENSE`, `decisions.md`, `flow.md`, `RMMM_Document_QuantCopilot.md` | Project overview, MIT license, architecture decisions, system flow, and risk management doc. |
-| `deploy/k8s/deployments.yaml` | Kubernetes deployment/service manifests. |
-| `deploy/monitoring/prometheus.yml`, `alerts.yml` | Prometheus scrape targets and alerting rules. |
+| `README.md`, `LICENSE` | Project overview and MIT license. |
+| `docs/context.md`, `docs/decisions.md`, `docs/flow.md`, `docs/IMPLEMENTATION_REPORT.md`, `docs/RMMM_Document_QuantCopilot.md`, `docs/QuantCopilot_Top5_Unique_Features.pdf` | Codebase index, architecture decisions, system flows, implementation report, risk management doc, and Top-5 features PDF. |
+| `deploy/k8s/base/`, `deploy/k8s/overlays/{staging,production}/`, `deploy/k8s/components/in-cluster-datastores/`, `deploy/README.md` | Kubernetes Kustomize manifests, datastore options, secrets template, and deployment runbook. |
+| `deploy/monitoring/prometheus.yml`, `prometheus.compose.yml`, `alerts.yml` | Prometheus scrape targets (K8s and Compose) and alerting rules. |
 | `deploy/monitoring/grafana-dashboard.json`, `grafana-dashboards.yml`, `grafana-datasources.yml` | Grafana provisioning and dashboard definition. |
-| `scripts/backup_timescale.sh`, `verify_restore_parity.sh`, `check_locust_sla.py` | DB backup/restore parity scripts and Locust SLA verification. |
+| `scripts/backup_timescale.sh`, `verify_restore_parity.sh`, `check_locust_sla.py`, `generate_quickstart_docx.py`, `generate_top5_features_pdf.py`, `verify_sequence.py` | DB backup/restore parity scripts, Locust SLA check, and utility doc/verification scripts. |
 | `tests/load/locustfile.py`, `tests/load/locustfile_ml.py` | Locust load tests for API gateway and ML worker. |
 | `phases/README.md`, `PHASE_0..4_*.md`, `TRL_6_SIGNOFF.md` | Phase execution checklists, gates, and TRL 6 signoff status. |
-| `verify_sequence.py`, `generate_quickstart_docx.py`, `generate_top5_features_pdf.py`, `QuantCopilot_Top5_Unique_Features.pdf` | Utility verification and documentation generator scripts & Top-5 features PDF. |
 
 ---
 

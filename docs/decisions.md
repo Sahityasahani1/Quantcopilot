@@ -321,7 +321,7 @@ We implemented [`ml_service/sebi_policy_tracker.py`](file:///C:/sahityaa/QuantCo
 1. **Circuit Limit Checking**: Computes Upper Circuit (UC) and Lower Circuit (LC) bands (typically 5%, 10%, or 20%) based on previous day settlement price.
 2. **Surveillance Master List**: Tracks Additional Surveillance Measure (ASM) and Graded Surveillance Measure (GSM) stages for NSE/BSE securities.
 3. **Risk Guardrails**: Strategy Lab and OrderExecutionModal verify circuit proximity prior to simulated or live trade execution.
-4. **RMMM Documentation**: Formalized institutional compliance in [`RMMM_Document_QuantCopilot.md`](file:///C:/sahityaa/QuantCopilot2/StockSensei--portal-integration/StockSensei--portal-integration/quantcopilot/RMMM_Document_QuantCopilot.md).
+4. **RMMM Documentation**: Formalized institutional compliance in [`RMMM_Document_QuantCopilot.md`](./RMMM_Document_QuantCopilot.md).
 
 ---
 

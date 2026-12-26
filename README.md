@@ -72,7 +72,7 @@ Powered by an asynchronous **FastAPI gateway**, **PyTorch Spatio-Temporal Graph 
 ### 8. 🛡️ SEBI Regulatory Guardrails & Surveillance Tracker
 - **Exchange Surveillance Monitoring**: Real-time tracking of NSE/BSE Additional Surveillance Measure (ASM) and Graded Surveillance Measure (GSM) frameworks (`sebi_policy_tracker.py`).
 - **Dynamic Circuit Breaker Bands**: Live checks for 5%, 10%, and 20% price bands to avoid strategy traps and illiquid limit orders.
-- **Institutional Governance**: Comprehensive risk management aligned with our [RMMM Framework](./RMMM_Document_QuantCopilot.md).
+- **Institutional Governance**: Comprehensive risk management aligned with our [RMMM Framework](./docs/RMMM_Document_QuantCopilot.md).
 
 ### 9. ⚡ Institutional Workstation UI & Trading Suite
 - **Global Command Palette (`Cmd+K` / `Ctrl+K`)**: Instant multi-asset search, quick-action routing, and keyboard shortcut execution (`CommandPalette.tsx`).
@@ -223,13 +223,22 @@ Quantcopilot/
 │   ├── checkpoints/          # Checkpoint model weights (.pt)
 │   ├── data_cache/           # Historical datasets & GNN topology payloads
 │   └── requirements.txt      # ML dependencies (PyTorch, jugaad-data, yfinance)
-├── decisions.md              # Architectural Decision Records (ADR-001 - ADR-023)
-├── flow.md                   # Operational architecture & sequence diagrams
-├── RMMM_Document_QuantCopilot.md # Risk Mitigation, Monitoring, & Management Document
-├── generate_quickstart_docx.py # Documentation artifact exporter
-├── generate_top5_features_pdf.py # Top-5 unique features PDF generator
-├── QuantCopilot_Top5_Unique_Features.pdf # Product differentiation roadmap PDF
-├── verify_sequence.py        # Pipeline sequencing verification script
+├── deploy/                   # Kubernetes Kustomize overlays, Prometheus/Grafana & runbook
+├── docs/                     # Architecture decisions (ADR), flows, RMMM & feature PDFs
+│   ├── context.md            # Codebase inventory & symbol map
+│   ├── decisions.md          # Architectural Decision Records (ADR-001 - ADR-023)
+│   ├── flow.md               # Operational architecture & sequence diagrams
+│   ├── IMPLEMENTATION_REPORT.md # Phase implementation summary
+│   ├── RMMM_Document_QuantCopilot.md # Risk Mitigation, Monitoring, & Management Document
+│   └── QuantCopilot_Top5_Unique_Features.pdf # Product differentiation roadmap PDF
+├── phases/                   # Sequenced phase execution playbooks & signoff gates
+├── scripts/                  # Ops, SLA, DB backup/restore & doc generator scripts
+│   ├── backup_timescale.sh
+│   ├── check_locust_sla.py
+│   ├── verify_restore_parity.sh
+│   ├── generate_quickstart_docx.py
+│   ├── generate_top5_features_pdf.py
+│   └── verify_sequence.py
 ├── run.ps1                   # Windows startup script
 ├── run_infra.ps1             # Local PostgreSQL (5433) + Redis (6379) launcher
 ├── run.sh                    # Unix startup script

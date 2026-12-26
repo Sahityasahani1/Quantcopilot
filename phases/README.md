@@ -1,6 +1,6 @@
 # QuantCopilot AI — Industry-Readiness & Maximum Accuracy Execution Playbooks (`phases/`)
 
-> **Source Blueprint:** [QuantCopilot_AI_Industry_Readiness_and_Accuracy_Roadmap.docx](../QuantCopilot_AI_Industry_Readiness_and_Accuracy_Roadmap.docx)  
+> **Source Blueprint:** [QuantCopilot_AI_Industry_Readiness_and_Accuracy_Roadmap.docx](../archive/docs/QuantCopilot_AI_Industry_Readiness_and_Accuracy_Roadmap.docx)
 > **Target Codebase:** `c:\sahityaa\QuantCopliotFinal` (`backend/`, `ml_service/`, `frontend/`, `NSE-Data-bank-main/`)  
 > **Total Horizon:** 16 Weeks across 5 Sequenced Phases (`Phase 0` → `Phase 4`)
 

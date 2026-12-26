@@ -448,7 +448,7 @@ def create_document():
         bg="ECFDF5"
     )
 
-    output_path = "QuantCopilot_Clone_and_Quickstart_Guide.docx"
+    output_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "QuantCopilot_Clone_and_Quickstart_Guide.docx")
     doc.save(output_path)
     print(f"Document saved successfully as: {output_path}")
 

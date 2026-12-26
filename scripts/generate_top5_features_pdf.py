@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import pymupdf
 
-OUTPUT_PDF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "QuantCopilot_Top5_Unique_Features.pdf")
+OUTPUT_PDF = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "QuantCopilot_Top5_Unique_Features.pdf")
 
 HTML_CONTENT = """
 <!DOCTYPE html>
