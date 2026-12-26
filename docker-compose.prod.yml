@@ -1,0 +1,154 @@
+# Production Docker Compose override
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.production --profile migrate run --rm migrate
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.production up -d --build
+
+name: quantcopilot-prod
+
+services:
+  timescaledb:
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set strong POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
+
+  redis:
+    restart: unless-stopped
+
+  mlflow:
+    restart: unless-stopped
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql://${POSTGRES_USER:?Set POSTGRES_USER}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-quantcopilot}
+      --default-artifact-root /mlartifacts
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "-c", "alembic.ini", "upgrade", "head"]
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      DATA_STRICT_MODE: "true"
+      SECRET_KEY: ${SECRET_KEY:?Set >=32 char SECRET_KEY}
+      ML_WORKER_URL: ${ML_WORKER_URL:-http://ml_worker:8100}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SERVER: timescaledb
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    profiles: ["migrate"]
+
+  ml_worker:
+    restart: unless-stopped
+    environment:
+      ML_WORKER_PORT: 8100
+      ENVIRONMENT: production
+      DATA_STRICT_MODE: "true"
+    volumes:
+      - ./ml_service/checkpoints:/app/ml_service/checkpoints:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  api_gateway:
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      AUTH_REQUIRED: "true"
+      DATA_STRICT_MODE: "true"
+      SECRET_KEY: ${SECRET_KEY:?Set >=32 char SECRET_KEY}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS public origin list}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SERVER: timescaledb
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ML_WORKER_URL: ${ML_WORKER_URL:-http://ml_worker:8100}
+      ML_WORKER_TIMEOUT_SECS: ${ML_WORKER_TIMEOUT_SECS:-10}
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ml_worker:
+        condition: service_healthy
+
+  feed_worker:
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      ENVIRONMENT: production
+      DATA_STRICT_MODE: "true"
+      FEED_MODE: ${FEED_MODE:-KITE}
+      KITE_API_KEY: ${KITE_API_KEY:-}
+      KITE_API_SECRET: ${KITE_API_SECRET:-}
+      KITE_ACCESS_TOKEN: ${KITE_ACCESS_TOKEN:-}
+      DHAN_CLIENT_ID: ${DHAN_CLIENT_ID:-}
+      DHAN_ACCESS_TOKEN: ${DHAN_ACCESS_TOKEN:-}
+      FEED_SYMBOLS: ${FEED_SYMBOLS:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK}
+      YAHOO_SYMBOLS: ${YAHOO_SYMBOLS:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,^NSEI,^NSEBANK,^BSESN}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SERVER: timescaledb
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+
+  scheduler_worker:
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      DATA_STRICT_MODE: "true"
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_SERVER: timescaledb
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-quantcopilot}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    restart: unless-stopped
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:?Set NEXT_PUBLIC_WS_URL}
+        NEXT_PUBLIC_AUTH_REQUIRED: "true"
+    depends_on:
+      api_gateway:
+        condition: service_healthy
+
+  prometheus:
+    restart: unless-stopped
+
+  grafana:
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set strong GRAFANA_ADMIN_PASSWORD}
