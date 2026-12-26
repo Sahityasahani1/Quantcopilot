@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# Uncomment below if deploying self-contained DB/Redis instead of managed endpoints:
+# components:
+#   - ../../components/in-cluster-datastores
+
+patches:
+  - path: config-patch.yaml
+  - path: ingress-patch.yaml
+  - path: replicas-patch.yaml

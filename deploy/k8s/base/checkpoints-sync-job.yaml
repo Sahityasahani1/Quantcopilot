@@ -1,0 +1,50 @@
+# Applied explicitly by CD before updating workloads so image tag is pinned to commit SHA
+# and immutable Job spec conflicts do not occur during `kubectl apply -k`.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: checkpoints-sync
+  namespace: quantcopilot
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: checkpoints-sync
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        fsGroup: 10002
+      containers:
+        - name: checkpoints-sync
+          image: ghcr.io/sahityasahani1/quantcopilot-ml:latest
+          command:
+            - python
+            - -m
+            - ml_service.checkpoint_sync
+            - --download
+            - --verify
+            - --dir
+            - /app/ml_service/checkpoints
+          envFrom:
+            - secretRef:
+                name: quantcopilot-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/ml_service/checkpoints
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: checkpoints-pvc

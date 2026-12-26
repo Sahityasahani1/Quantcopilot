@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: checkpoints-pvc
+  namespace: quantcopilot
+spec:
+  # Use a RWX storageClass (e.g., EFS / Filestore / Azure Files / CephFS) when scaling
+  # ml-worker, feed-worker, and scheduler-worker across nodes, or switch to ReadOnlyMany.
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 2Gi

@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0.0",
+  "version": "1.0.0",
+  "generated_at_utc": "2026-12-25T16:48:43Z",
+  "files": [
+    {
+      "path": "ensemble_forecaster.pkl",
+      "bytes": 8277339,
+      "sha256": "018d51d91b10c9fbe85315fb562d8c4fe1da06732eb1ce0af6cdbf9e51c49908",
+      "required": true
+    },
+    {
+      "path": "temporal_forecaster.pt",
+      "bytes": 1122982,
+      "sha256": "89891c02e9b5d53331040636ab2a76c76070c7467209904760ad12408f2bd275",
+      "required": true
+    },
+    {
+      "path": "temporal_forecaster.onnx",
+      "bytes": 1144585,
+      "sha256": "2c8f8bcefc44c5eb2c33fff0fc9f031b8c3b7e6a7fff1bbd2619ee140dc23409",
+      "required": true
+    },
+    {
+      "path": "causal_gat.pt",
+      "bytes": 58229,
+      "sha256": "add7728ca3471eac5d178a02393ee7b6b1aa3db5d6b4c6b9fc3d29ab59e61595",
+      "required": true
+    },
+    {
+      "path": "causal_gat.onnx",
+      "bytes": 65085,
+      "sha256": "48244e61fb1b8dd126c0d88ff99e89208b78e1bc9e6a08f27dc070ddb1d25756",
+      "required": true
+    },
+    {
+      "path": "drl_agent.pt",
+      "bytes": 109279,
+      "sha256": "f3ff0bc2c9744e3b4e0b6709b1ba02ddbac71a1bf7d353897fb70938e1d479c7",
+      "required": true
+    },
+    {
+      "path": "drl_agent.onnx",
+      "bytes": 105818,
+      "sha256": "8cfedd3fa7726925cf4f98b0822a573188a53e84f869ffea97265fcf2eddbce2",
+      "required": true
+    },
+    {
+      "path": "meta_labeling.pkl",
+      "bytes": 278168,
+      "sha256": "1555d72d57c2549d24470b56773cf4e4548c8ec4a1cc76d61c2d670760f0f7d6",
+      "required": true
+    },
+    {
+      "path": "finbert_int8.onnx",
+      "bytes": 111233262,
+      "sha256": "7812f74cde412aeb8963d027a9c27fce52d4b8c54599c6607acb24505f660744",
+      "required": true
+    },
+    {
+      "path": "cqr_calibration.json",
+      "bytes": 2171,
+      "sha256": "93d49ebf82deefbc25046dffdf5128c778ba1cdbc583a5447d472832884e4c0c",
+      "required": false
+    },
+    {
+      "path": "pattern_calibration.json",
+      "bytes": 2134,
+      "sha256": "21f4ca88eb2b2f5e07705606acbdfd4b1f2f50219c2c96383a69776626ddb641",
+      "required": false
+    },
+    {
+      "path": "phase1_oos_report.json",
+      "bytes": 6644,
+      "sha256": "12ca759e8e24938dc3fc624834bd239541696244986740e0ed27262fe2fdbd7e",
+      "required": false
+    }
+  ]
+}

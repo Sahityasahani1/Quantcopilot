@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quantcopilot-config
+  namespace: quantcopilot
+data:
+  ENVIRONMENT: "staging"
+  DATA_STRICT_MODE: "true"
+  AUTH_REQUIRED: "true"
+  CORS_ORIGINS: '["https://app.staging.example.com"]'

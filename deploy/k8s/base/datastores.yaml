@@ -1,0 +1,28 @@
+# Managed datastore bindings (recommended for production HA and automated backups).
+# Override externalName per environment overlay with your managed PostgreSQL/TimescaleDB
+# and Redis endpoints, OR enable `../../components/in-cluster-datastores` in kustomization.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: timescaledb
+  namespace: quantcopilot
+spec:
+  type: ExternalName
+  externalName: managed-timescaledb.example.internal
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: quantcopilot
+spec:
+  type: ExternalName
+  externalName: managed-redis.example.internal
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379

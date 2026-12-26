@@ -1,0 +1,214 @@
+# Internal cluster-only monitoring (Prometheus + Grafana).
+# Never expose these ClusterIP Services directly on public Ingress without SSO/auth proxy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: quantcopilot
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    rule_files:
+      - /etc/prometheus/alerts.yml
+    scrape_configs:
+      - job_name: "quantcopilot_api"
+        static_configs:
+          - targets: ["api-gateway.quantcopilot.svc.cluster.local:8000"]
+      - job_name: "quantcopilot_ml_worker"
+        static_configs:
+          - targets: ["ml-worker.quantcopilot.svc.cluster.local:8100"]
+  alerts.yml: |
+    groups:
+      - name: quantcopilot_production_alerts
+        rules:
+          - alert: ApiGatewayNotReady
+            expr: up{job="quantcopilot_api"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "API Gateway scrape target is unreachable / not ready"
+          - alert: MlWorkerNotReady
+            expr: up{job="quantcopilot_ml_worker"} == 0
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "ML Worker scrape target is unreachable / not ready"
+          - alert: K8sMigrationJobFailed
+            expr: kube_job_status_failed{job_name=~"alembic-migrate.*"} > 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Alembic Kubernetes migration Job failed"
+          - alert: FeedStaleAlert
+            expr: quantcopilot_feed_staleness_seconds > 5
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Live NSE market feed tick staleness exceeded 5 seconds"
+          - alert: ConformalCoverageDrift
+            expr: quantcopilot_cqr80_coverage < 0.74 or quantcopilot_cqr80_coverage > 0.86
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "80% Conformal Quantile Regression coverage drifted outside [74%, 86%]"
+          - alert: RankICDrift
+            expr: quantcopilot_model_rank_ic < 0.025
+            for: 30m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Rolling OOS Spearman Rank IC dropped below 0.025"
+          - alert: HighApi5xxRate
+            expr: increase(quantcopilot_http_errors_5xx_total[5m]) > 5
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "API Gateway recorded > 5 HTTP 5xx errors within 5 minutes"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-pvc
+  namespace: quantcopilot
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-pvc
+  namespace: quantcopilot
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: quantcopilot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.55.1
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+            - name: config
+              mountPath: /etc/prometheus/alerts.yml
+              subPath: alerts.yml
+            - name: data
+              mountPath: /prometheus
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: prometheus-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: quantcopilot
+spec:
+  type: ClusterIP
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: quantcopilot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.3.0
+          ports:
+            - containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: quantcopilot-secrets
+                  key: GF_SECURITY_ADMIN_USER
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: quantcopilot-secrets
+                  key: GF_SECURITY_ADMIN_PASSWORD
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: grafana-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: quantcopilot
+spec:
+  type: ClusterIP
+  selector:
+    app: grafana
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000

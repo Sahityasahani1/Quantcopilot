@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-worker
+  namespace: quantcopilot
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ml-worker
+  template:
+    metadata:
+      labels:
+        app: ml-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+      initContainers:
+        - name: verify-checkpoints
+          image: ghcr.io/sahityasahani1/quantcopilot-ml:latest
+          command:
+            - python
+            - -m
+            - ml_service.checkpoint_sync
+            - --verify
+            - --dir
+            - /app/ml_service/checkpoints
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/ml_service/checkpoints
+              readOnly: true
+      containers:
+        - name: ml-worker
+          image: ghcr.io/sahityasahani1/quantcopilot-ml:latest
+          ports:
+            - containerPort: 8100
+          envFrom:
+            - configMapRef:
+                name: quantcopilot-config
+            - secretRef:
+                name: quantcopilot-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/ml_service/checkpoints
+              readOnly: true
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "2Gi"
+            limits:
+              cpu: "2000m"
+              memory: "4Gi"
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8100
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8100
+            initialDelaySeconds: 15
+            periodSeconds: 15
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: checkpoints-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-worker
+  namespace: quantcopilot
+spec:
+  selector:
+    app: ml-worker
+  ports:
+    - name: http
+      port: 8100
+      targetPort: 8100
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ml-worker-hpa
+  namespace: quantcopilot
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ml-worker
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65

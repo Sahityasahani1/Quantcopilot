@@ -1,6 +1,30 @@
 groups:
   - name: quantcopilot_production_alerts
     rules:
+      - alert: ApiGatewayNotReady
+        expr: up{job="quantcopilot_api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API Gateway scrape target is unreachable / not ready"
+
+      - alert: MlWorkerNotReady
+        expr: up{job="quantcopilot_ml_worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ML Worker scrape target is unreachable / not ready"
+
+      - alert: K8sMigrationJobFailed
+        expr: kube_job_status_failed{job_name=~"alembic-migrate.*"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alembic Kubernetes migration Job failed"
+
       - alert: FeedStaleAlert
         expr: quantcopilot_feed_staleness_seconds > 5
         for: 1m

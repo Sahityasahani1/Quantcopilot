@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quantcopilot-config
+  namespace: quantcopilot
+data:
+  ENVIRONMENT: "production"
+  DATA_STRICT_MODE: "true"
+  AUTH_REQUIRED: "true"
+  POSTGRES_SERVER: "timescaledb.quantcopilot.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "quantcopilot"
+  REDIS_URL: "redis://redis.quantcopilot.svc.cluster.local:6379/0"
+  ML_WORKER_URL: "http://ml-worker.quantcopilot.svc.cluster.local:8100"
+  ML_WORKER_TIMEOUT_SECS: "10"
+  CORS_ORIGINS: '["https://app.example.com"]'
+  FEED_MODE: "KITE"
+  FEED_SYMBOLS: "RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK"
+  YAHOO_SYMBOLS: "RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,^NSEI,^NSEBANK,^BSESN"

@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feed-worker
+  namespace: quantcopilot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feed-worker
+  template:
+    metadata:
+      labels:
+        app: feed-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+      containers:
+        - name: feed-worker
+          image: ghcr.io/sahityasahani1/quantcopilot-ml:latest
+          command: ["python", "-m", "ml_service.feed_worker"]
+          envFrom:
+            - configMapRef:
+                name: quantcopilot-config
+            - secretRef:
+                name: quantcopilot-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/ml_service/checkpoints
+              readOnly: true
+          # Background feed loop has no HTTP port; liveness checks PID 1 process presence.
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os; os.kill(1, 0)"]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: checkpoints-pvc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduler-worker
+  namespace: quantcopilot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: scheduler-worker
+  template:
+    metadata:
+      labels:
+        app: scheduler-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+      containers:
+        - name: scheduler-worker
+          image: ghcr.io/sahityasahani1/quantcopilot-ml:latest
+          command: ["python", "-m", "ml_service.scheduler_worker"]
+          envFrom:
+            - configMapRef:
+                name: quantcopilot-config
+            - secretRef:
+                name: quantcopilot-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/ml_service/checkpoints
+              readOnly: true
+          # Background scheduler loop has no HTTP port; liveness checks PID 1 process presence.
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os; os.kill(1, 0)"]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "1Gi"
+            limits:
+              cpu: "1000m"
+              memory: "2Gi"
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: checkpoints-pvc
