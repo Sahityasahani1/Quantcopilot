@@ -1,4 +1,7 @@
-torch>=2.0.0
+# PyTorch 2.16 removed the TorchScript frontend (torch.jit.script), which
+# torch-geometric 2.8.x still calls at import time (SelectOutput). Keep the
+# upper bound until torch-geometric drops that dependency.
+torch>=2.0.0,<2.16
 torch-geometric>=2.3.0
 numpy>=1.24.0
 pandas>=2.0.0
