@@ -1,6 +1,6 @@
 # Deployment Gap Remediation Implementation Plan
 
-Status: Implemented — Phases 1–4 delivered (2026-12-26), CI baseline fixes verified locally (2026-12-29). Remaining operator-supplied prerequisites are listed in §11.
+Status: Implemented — Phases 1–4 delivered (2026-12-26); CI baseline and container runtime fixes verified locally (2026-12-29). Remaining operator-supplied prerequisites are listed in §11.
 Scope: Make QuantCopilot AI deployable to a real staging/production environment from this repository with repeatable, verifiable releases.
 
 Current verdict (original, 2026-12-25): **the application is deployable, but not yet turnkey.** The application code builds and passes tests, and CI/container/Kubernetes scaffolding exists, but the release workflow (`cd.yml`), Kubernetes manifests, model-artifact delivery, and production runtime configuration have gaps that would block a first real deployment.
@@ -338,6 +338,9 @@ Include:
 | `10b0900` | `.env.production.example`, `docker-compose.prod.yml` override, container healthchecks |
 | `f5f069d` | Kustomize base/overlays, optional in-cluster datastores, checkpoint SHA-256 sync/verify (`ml_service/checkpoint_sync.py`), cluster monitoring |
 | `58f1e28` | Release workflow build contexts and GHCR push, CI container build + runtime/compose smoke tests, CD migrations/rollout/smoke/rollback, `deploy/README.md` |
+| `1bdd3df` | Cap `torch<2.16` in `ml_service/requirements.txt` (torch-geometric import break) and update stale auth-gate selector in `frontend/e2e/smoke.spec.ts` |
+| `af68b59` | Record implementation status, verification evidence, and operator prerequisites in this document (§11) |
+| `8fff490` | Resolve gateway cache paths via `backend/app/paths.py` so the container layout (`/app/app` + `/app/ml_service`) no longer attempts to create `/ml_service`; regression tests in `backend/tests/test_deployment_paths.py` |
 
 ### Gap disposition
 
@@ -345,7 +348,7 @@ Include:
 - G5, G6, G10: addressed in `deploy/k8s/` (managed `ExternalName` datastores with optional in-cluster StatefulSets, `checkpoints-pvc` + sync Job + `verify-checkpoints` initContainer, in-cluster Prometheus/Grafana with corrected scrape targets).
 - G7, G8, G12: addressed in `.env.production.example`, `docker-compose.prod.yml`, frontend build args, and production settings validation in `backend/app/config.py`; strict mode still intentionally shows unavailable states when real feeds/credentials are absent.
 - G9: addressed by `dbbc55e`.
-- G11: CI now builds API, ML worker, and frontend images and runs runtime + compose smoke tests (`.github/workflows/ci.yml` `containers` job). Docker is not installed on the development host, so local container builds remain unverified outside CI.
+- G11: CI now builds API, ML worker, and frontend images and runs runtime + compose smoke tests (`.github/workflows/ci.yml` `containers` job). CI run 19 on `af68b59` passed the three images' builds and exposed a container-only gateway startup failure (see below), fixed in `8fff490`. Docker is not installed on the development host, so local container builds remain unverified outside CI.
 
 ### Baseline verification fixes (2026-12-29)
 
@@ -353,6 +356,15 @@ Two pre-existing CI failures on `main` (present since 2026-12-14/17, before the 
 
 1. **Backend + ML gates** failed at collection with exit code 2. `torch==2.16.0` removed `torch.jit.script`, but `torch-geometric==2.8.1` calls it at import time (`SelectOutput = torch.jit.script(SelectOutput)`), breaking `import app.main`. `ml_service/requirements.txt` now caps `torch>=2.0.0,<2.16`; verified with Python 3.11 + `torch==2.15.0` + `torch-geometric==2.8.1`.
 2. **Playwright auth + OMS smoke** failed because `frontend/e2e/smoke.spec.ts` still matched the old auth-gate copy "Sign in to the multi-tenant trading workstation"; `AuthGate.tsx` now renders "Sign in to your trading account." The selector was updated to match, and all 5 Playwright tests pass locally against a production build with `NEXT_PUBLIC_AUTH_REQUIRED=true`.
+
+### Container runtime fix (CI run 19, 2026-12-29)
+
+CI run 19 on `af68b59` passed Backend + ML gates, Frontend typecheck + build, and Playwright, and all three container images built. It failed in the `containers` job at "Runtime smoke test" because the API gateway container exited on import:
+
+- `backend/Dockerfile` copies `backend/app` to `/app/app` (no `backend/` directory level), while `live_market_service.py`, `nse_market.py`, `portfolio.py`, and `daily_gnn_service.py` resolved `ml_service/data_cache` by walking three `..` levels from `__file__`. In the container that resolved to `/ml_service/data_cache`, and `os.makedirs` raised `PermissionError: [Errno 13] Permission denied: '/ml_service'` as the non-root `appuser`.
+- Fix (`8fff490`): new `backend/app/paths.py` walks up from `__file__` to find the `ml_service` package directory (supporting both `<repo>/backend/app` and `/app/app` layouts, plus `ML_SERVICE_DIR` / `ML_DATA_CACHE_DIR` overrides and an ephemeral temp fallback if the cache directory is not writable). All four backend modules now use `ml_data_cache_dir()`.
+- Regression tests: `backend/tests/test_deployment_paths.py` covers checkout layout, container layout, env override, non-writable fallback, and asserts the gateway module cache constants stay under `ml_service/data_cache`.
+- Local verification: a simulated container tree (`app/` = `backend/app`, `ml_service/` = the four files copied by `backend/Dockerfile`, no `backend/` level) imports `app.main` successfully and resolves every cache path under `<sim>/ml_service/data_cache`; targeted tests pass (7 passed).
 
 ### Local verification evidence (2026-12-29)
 
@@ -364,6 +376,7 @@ Two pre-existing CI failures on `main` (present since 2026-12-14/17, before the 
 - Playwright (`e2e/smoke.spec.ts` + `e2e/trl6.spec.ts`, 5 tests) against a production frontend build and live local API gateway: 5 passed.
 - `python -m ml_service.checkpoint_sync --verify --manifest-only`: passing (manifest-only; heavy model artifacts are gitignored and not present in a clean checkout).
 - `kubectl kustomize deploy/k8s/overlays/staging` and `.../production`: render successfully (kubectl v1.38.0 / Kustomize v5.8.3).
+- Container-layout simulation of the API gateway image (`/app/app` + `/app/ml_service`, no `backend/` level): `import app.main` succeeds, all gateway cache paths resolve inside `<sim>/ml_service/data_cache`, and `backend/tests/test_deployment_paths.py` passes.
 
 ### Remaining operator prerequisites (not repo work)
 
