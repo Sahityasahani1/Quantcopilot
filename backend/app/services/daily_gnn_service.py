@@ -25,12 +25,14 @@ except ImportError:
     except ImportError:
         settings = None
 
+from app.paths import ml_data_cache_dir
+
 try:
     from ml_service.gnn_engine import gnn_engine
 except ImportError:
     gnn_engine = None
 
-GNN_CACHE_FILE = os.path.join(BASE_DIR, "ml_service", "data_cache", "gnn_correlation_payload.json")
+GNN_CACHE_FILE = str(ml_data_cache_dir(create=True) / "gnn_correlation_payload.json")
 
 # In-memory cache
 _CURRENT_DAILY_GNN: Optional[Dict[str, Any]] = None

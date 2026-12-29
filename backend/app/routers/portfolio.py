@@ -12,6 +12,7 @@ import redis.asyncio as aioredis
 import yfinance as yf
 from app.config import settings
 from app.database import get_pg_pool, get_redis_client
+from app.paths import ml_data_cache_dir
 from app.schemas import (
     PortfolioSummarySchema, 
     PositionSchema, 
@@ -87,7 +88,7 @@ except ImportError:
 
 router: APIRouter = APIRouter(prefix="/portfolio", tags=["Portfolio"])
 
-GNN_CACHE_JSON = os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_service", "data_cache", "gnn_correlation_payload.json")
+GNN_CACHE_JSON = str(ml_data_cache_dir(create=True) / "gnn_correlation_payload.json")
 
 @router.get("/summary", response_model=PortfolioSummarySchema)
 async def get_portfolio_summary(
@@ -683,7 +684,7 @@ def fetch_single_yfinance_quote(symbol: str, exchange: str = "NSE") -> LiveYfina
 
     if price <= 0.0 and not settings.DATA_STRICT_MODE:
         # Non-strict fallback: read latest verified closing bar from local data_cache
-        cache_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_service", "data_cache"))
+        cache_dir = str(ml_data_cache_dir())
         for fname in (f"{clean_sym}-EQ.csv", f"{clean_sym}.csv"):
             fp = os.path.join(cache_dir, fname)
             if os.path.exists(fp):

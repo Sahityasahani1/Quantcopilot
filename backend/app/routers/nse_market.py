@@ -17,6 +17,7 @@ import requests
 
 from app.config import settings
 from app.database import get_redis_client, get_pg_pool
+from app.paths import ml_data_cache_dir
 from app.services.nse_calendar import nse_calendar, IST_OFFSET
 from app.services.yahoo_direct_db import yahoo_db_engine, resolve_yahoo_symbol
 from app.schemas import (
@@ -47,8 +48,7 @@ router: APIRouter = APIRouter(prefix="/nse", tags=["Indian Market Feed"])
 
 NSE_EQUITY_L_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
 BSE_COMPANIES_URL = "https://www.bseindia.com/corporates/download/List_of_companies.csv"
-DATA_CACHE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_service", "data_cache"))
-os.makedirs(DATA_CACHE_DIR, exist_ok=True)
+DATA_CACHE_DIR = str(ml_data_cache_dir(create=True))
 
 HTTP_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"

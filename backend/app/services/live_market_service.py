@@ -16,12 +16,12 @@ import yfinance as yf
 import pandas as pd
 
 from app.schemas import IndianMarketTickerSchema
+from app.paths import ml_data_cache_dir
 
 logger = logging.getLogger("live_market_service")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
-CACHE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml_service", "data_cache"))
-os.makedirs(CACHE_DIR, exist_ok=True)
+CACHE_DIR = str(ml_data_cache_dir(create=True))
 CACHE_FILE = os.path.join(CACHE_DIR, "live_indian_prices.json")
 
 # Standard Master Universe Mapping for Indian Equities and Benchmark Indices
