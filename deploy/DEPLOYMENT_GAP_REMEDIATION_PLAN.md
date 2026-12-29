@@ -1,9 +1,11 @@
 # Deployment Gap Remediation Implementation Plan
 
-Status: Draft (2026-12-25)
+Status: Implemented — Phases 1–4 delivered (2026-12-26), CI baseline fixes verified locally (2026-12-29). Remaining operator-supplied prerequisites are listed in §11.
 Scope: Make QuantCopilot AI deployable to a real staging/production environment from this repository with repeatable, verifiable releases.
 
-Current verdict: **the application is deployable, but not yet turnkey.** The application code builds and passes tests, and CI/container/Kubernetes scaffolding exists, but the release workflow (`cd.yml`), Kubernetes manifests, model-artifact delivery, and production runtime configuration have gaps that would block a first real deployment.
+Current verdict (original, 2026-12-25): **the application is deployable, but not yet turnkey.** The application code builds and passes tests, and CI/container/Kubernetes scaffolding exists, but the release workflow (`cd.yml`), Kubernetes manifests, model-artifact delivery, and production runtime configuration have gaps that would block a first real deployment.
+
+Current verdict (updated, 2026-12-29): **the repository side of the deployment gap is closed; a first real staging/production deployment still needs environment-specific operator inputs.** Phases 1–4 are implemented and pushed on `main` (commits `3a710f5`, `dbbc55e`, `10b0900`, `f5f069d`, `58f1e28`). See §11 for the implementation record, verification evidence, and remaining external prerequisites.
 
 ---
 
@@ -322,3 +324,51 @@ Include:
 6. **Deployment environment access:** who can approve production, who owns GHCR package permissions and cluster secrets.
 
 **Definition of done for this plan:** a release tag deploys to staging automatically, passes migrations + rollout + smoke checks, requires approval for production, and can roll back cleanly; the compose path reaches the same healthy state with strict mode enabled.
+
+---
+
+## 11. Implementation record (2026-12-29)
+
+### Delivered commits on `main`
+
+| Commit | Scope |
+|---|---|
+| `3a710f5` | Repository hygiene: docs moved to `docs/`, utility scripts to `scripts/`, `archive/` ignored |
+| `dbbc55e` | `/health/ready` returns HTTP 503 when Postgres or Redis are unavailable, with regression tests (`backend/tests/test_health_ready.py`) |
+| `10b0900` | `.env.production.example`, `docker-compose.prod.yml` override, container healthchecks |
+| `f5f069d` | Kustomize base/overlays, optional in-cluster datastores, checkpoint SHA-256 sync/verify (`ml_service/checkpoint_sync.py`), cluster monitoring |
+| `58f1e28` | Release workflow build contexts and GHCR push, CI container build + runtime/compose smoke tests, CD migrations/rollout/smoke/rollback, `deploy/README.md` |
+
+### Gap disposition
+
+- G1–G4: addressed in `.github/workflows/cd.yml` (repo-root build contexts, GHCR login/push for tag + `workflow_dispatch`, canonical image names, migration Job, rollout status, smoke checks, rollback).
+- G5, G6, G10: addressed in `deploy/k8s/` (managed `ExternalName` datastores with optional in-cluster StatefulSets, `checkpoints-pvc` + sync Job + `verify-checkpoints` initContainer, in-cluster Prometheus/Grafana with corrected scrape targets).
+- G7, G8, G12: addressed in `.env.production.example`, `docker-compose.prod.yml`, frontend build args, and production settings validation in `backend/app/config.py`; strict mode still intentionally shows unavailable states when real feeds/credentials are absent.
+- G9: addressed by `dbbc55e`.
+- G11: CI now builds API, ML worker, and frontend images and runs runtime + compose smoke tests (`.github/workflows/ci.yml` `containers` job). Docker is not installed on the development host, so local container builds remain unverified outside CI.
+
+### Baseline verification fixes (2026-12-29)
+
+Two pre-existing CI failures on `main` (present since 2026-12-14/17, before the deployment work) were reproduced locally and fixed:
+
+1. **Backend + ML gates** failed at collection with exit code 2. `torch==2.16.0` removed `torch.jit.script`, but `torch-geometric==2.8.1` calls it at import time (`SelectOutput = torch.jit.script(SelectOutput)`), breaking `import app.main`. `ml_service/requirements.txt` now caps `torch>=2.0.0,<2.16`; verified with Python 3.11 + `torch==2.15.0` + `torch-geometric==2.8.1`.
+2. **Playwright auth + OMS smoke** failed because `frontend/e2e/smoke.spec.ts` still matched the old auth-gate copy "Sign in to the multi-tenant trading workstation"; `AuthGate.tsx` now renders "Sign in to your trading account." The selector was updated to match, and all 5 Playwright tests pass locally against a production build with `NEXT_PUBLIC_AUTH_REQUIRED=true`.
+
+### Local verification evidence (2026-12-29)
+
+- `pytest backend/tests ml_service/tests -q` from a clean checkout of `58f1e28`: 177 passed, 1 skipped (Python 3.13 venv).
+- Python 3.11 clean-dependency environment (latest remaining unpinned deps + `torch==2.15.0`, `torch-geometric==2.8.1`, matching CI): `pytest backend/tests ml_service/tests -q` from a clean checkout → 177 passed, 1 skipped (exit 0). With `torch==2.16.0` the same environment failed collection with exit code 2 (3 errors) until the `<2.16` cap was applied.
+- Locked model accuracy gate (`python -m ml_service.tests.test_model_gates`): all 11 locked checks pass; stretch targets reported as informational only.
+- CI config sanity (`YAML parse` + `python -m ml_service.checkpoint_sync --verify --manifest-only`): passing.
+- `npx tsc --noEmit`, `npm test` (vitest), `npm run build`: passing.
+- Playwright (`e2e/smoke.spec.ts` + `e2e/trl6.spec.ts`, 5 tests) against a production frontend build and live local API gateway: 5 passed.
+- `python -m ml_service.checkpoint_sync --verify --manifest-only`: passing (manifest-only; heavy model artifacts are gitignored and not present in a clean checkout).
+- `kubectl kustomize deploy/k8s/overlays/staging` and `.../production`: render successfully (kubectl v1.38.0 / Kustomize v5.8.3).
+
+### Remaining operator prerequisites (not repo work)
+
+1. Create GitHub environments `staging` and `production` (required reviewers on `production`) and configure `KUBE_CONFIG_STAGING`, `KUBE_CONFIG_PRODUCTION`, `GHCR_READ_TOKEN`, `CHECKPOINT_STORAGE_*`, `STAGING_API_URL`, `PRODUCTION_API_URL` variables/secrets.
+2. Replace placeholder ingress hosts (`app.staging.example.com`, `app.example.com`) and TLS secret names with real DNS/TLS values.
+3. Upload the heavy model checkpoints to the configured object storage / release asset location so `checkpoints-sync` and ML worker `/health/ready` can succeed in-cluster.
+4. Supply production broker/live-feed credentials (`FEED_MODE=KITE` / `KITE_*`, or chosen providers) and confirm intended `DATA_STRICT_MODE=true` unavailable states.
+5. Confirm the selected deployment target (single-VM Compose vs Kubernetes) and run the first staging release (`vX.Y.Z` tag or `workflow_dispatch`) to validate container builds and rollout end-to-end.
